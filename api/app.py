@@ -855,19 +855,56 @@ def reminders_complete(req: ReminderCompleteRequest):
 
 # ── API: todos ────────────────────────────────────────────────────────────────
 
+_TODO_FILE_RE = re.compile(r'^(\d+)-.*\.md$')
+
+
+def _max_todo_id_from_files():
+    """Highest ID from the NNN-slug.md filenames in the todos dir, or None if it can't be read.
+
+    One readdir on the local mount: no file contents, no network. The indexer on CT 122
+    rereads every todo on each cache miss, which can take more than 5s on a cold ZFS ARC.
+    """
+    try:
+        names = os.listdir(_todos_dir)
+    except OSError:
+        return None
+    ids = [int(m.group(1)) for n in names if (m := _TODO_FILE_RE.match(n))]
+    return max(ids, default=0)
+
+
+def _max_todo_id_from_indexer(timeout):
+    resp = http_requests.get(f'{_TODOS_INDEXER}/todos', timeout=timeout)
+    resp.raise_for_status()
+    todos = resp.json() or []
+    return max((t.get('id', 0) for t in todos if isinstance(t.get('id'), int)), default=0)
+
+
+def _next_todo_id():
+    """Next free todo ID. Filenames first; the indexer can only raise it, never lower it."""
+    file_max = _max_todo_id_from_files()
+    if file_max is not None:
+        try:
+            idx_max = _max_todo_id_from_indexer(timeout=2)
+        except Exception as e:
+            print(f'[todos] next-id: indexer cross-check skipped ({e}); using filenames')
+            idx_max = 0
+        return max(file_max, idx_max) + 1
+    last_err = None
+    for _ in range(2):
+        try:
+            return _max_todo_id_from_indexer(timeout=10) + 1
+        except Exception as e:
+            last_err = e
+    raise RuntimeError(f'todos dir {_todos_dir} unreadable and indexer unavailable: {last_err}')
+
+
 @api.get('/todos/next-id')
 def todos_next_id():
-    """Proxy to todos-indexer on CT 122, return the next available todo ID."""
+    """Return the next available todo ID (filenames in /mnt/Claude/todos, indexer as cross-check)."""
     try:
-        resp = http_requests.get(f'{_TODOS_INDEXER}/todos', timeout=5)
-        resp.raise_for_status()
-        todos = resp.json()
-        if not todos:
-            return {'next_id': 1}
-        max_id = max((t.get('id', 0) for t in todos if isinstance(t.get('id'), int)), default=0)
-        return {'next_id': max_id + 1}
+        return {'next_id': _next_todo_id()}
     except Exception as e:
-        raise HTTPException(status_code=502, detail=f'Todos indexer unavailable: {e}')
+        raise HTTPException(status_code=502, detail=f'Could not determine next ID: {e}')
 
 @api.get('/todos/pending-count')
 def todos_pending_count():
@@ -896,11 +933,7 @@ def todos_by_project(slug: str):
 def todos_create(req: TodoCreateRequest):
     """Create a new todo markdown file in /mnt/Claude/todos/."""
     try:
-        resp = http_requests.get(f'{_TODOS_INDEXER}/todos', timeout=5)
-        resp.raise_for_status()
-        existing = resp.json()
-        max_id = max((t.get('id', 0) for t in existing if isinstance(t.get('id'), int)), default=0)
-        todo_id = max_id + 1
+        todo_id = _next_todo_id()
     except Exception as e:
         raise HTTPException(status_code=502, detail=f'Could not determine next ID: {e}')
 
