@@ -20,9 +20,21 @@ import threading
 import time
 from infra import caldav_bridge
 from api.auth import Authenticator
+from api.readonly import WriteGate, writes_enabled_from
+from core.indexer import load_config
 
 app = FastAPI()
 api = APIRouter(prefix='/api')
+
+# Read-only unless writes are switched on (todo 549, api/readonly.py). Registered before the auth
+# middleware, so it runs inside it: an unauthenticated caller still gets 401, not a hint.
+_writes = WriteGate(writes_enabled_from(load_config()))
+print(f'[rag-readonly] writes_enabled={_writes.enabled}', flush=True)
+
+
+@app.middleware('http')
+async def refuse_writes_when_read_only(request: Request, call_next):
+    return await _writes.middleware(request, call_next)
 
 # Keycloak bearer tokens on the index + raw-note routes (identity-lab todo 526, api/auth.py).
 _auth = Authenticator()
@@ -396,7 +408,8 @@ def service_worker():
 @api.get('/health')
 def health():
     snap = health_state.snapshot()
-    return {'status': 'degraded' if snap['degraded'] else 'ok', 'indexing': snap}
+    return {'status': 'degraded' if snap['degraded'] else 'ok', 'indexing': snap,
+            'writes_enabled': _writes.enabled}
 
 @api.get('/stats')
 def stats():

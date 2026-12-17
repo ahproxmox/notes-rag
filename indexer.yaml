@@ -21,6 +21,11 @@ embedding_query_prefix: "Represent this sentence for searching relevant passages
 db_path: /opt/rag/rag.db
 rerank: true
 
+# Homelab profile: writes on (todo 549). The code default is read-only: without this key (or
+# RAG_WRITES_ENABLED=1) every POST/PUT/PATCH/DELETE except the query routes answers 403.
+# RAG_WRITES_ENABLED in the environment overrides this value.
+writes_enabled: true
+
 watch_extra:
   - /mnt/Obsidian
 

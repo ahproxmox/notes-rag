@@ -449,6 +449,11 @@ Open `http://localhost:8080` to use the chat UI.
 | `RAG_PORT` | `8080` | API port |
 | `RAG_CONFIG_PATH` | `./indexer.yaml` | Config file path |
 | `VAULT_ADDR` | — | Optional. Enables HashiCorp Vault secret fetch on startup |
+| `RAG_WRITES_ENABLED` | unset (read-only) | `1` allows mutating routes; overrides `writes_enabled` in `indexer.yaml`. See [docs/threat-model.md](docs/threat-model.md) |
+
+The server is **read-only by default**: without `writes_enabled: true` in the config (the homelab
+`indexer.yaml` sets it) or `RAG_WRITES_ENABLED=1`, every POST/PUT/PATCH/DELETE except the query
+routes answers 403. `GET /health` reports the mode.
 
 ---
 
