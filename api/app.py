@@ -398,6 +398,17 @@ def health():
     snap = health_state.snapshot()
     return {'status': 'degraded' if snap['degraded'] else 'ok', 'indexing': snap}
 
+@api.get('/hot-context')
+def hot_context():
+    """The size-capped current-state file (todo 548, features/hot_context.py), as markdown."""
+    from core.indexer import load_config
+    from features.hot_context import output_path
+    path = output_path(load_config())
+    if not path.is_file():
+        raise HTTPException(status_code=404, detail=f'{path} not built yet: run python -m features.hot_context '
+                                                    '(rag-hot-context.timer does it hourly)')
+    return Response(content=path.read_text(encoding='utf-8'), media_type='text/markdown; charset=utf-8')
+
 @api.get('/stats')
 def stats():
     return get_stats()

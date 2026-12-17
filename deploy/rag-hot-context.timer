@@ -1,0 +1,10 @@
+[Unit]
+Description=Hourly hot-context rebuild
+
+[Timer]
+OnCalendar=hourly
+RandomizedDelaySec=5min
+Persistent=true
+
+[Install]
+WantedBy=timers.target

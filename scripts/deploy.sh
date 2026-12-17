@@ -45,6 +45,12 @@ install -m 0644 deploy/rag-bench-retrieve.service deploy/rag-bench-retrieve.time
 systemctl daemon-reload
 systemctl enable --now rag-bench-retrieve.timer rag-bench-answer.timer
 
+# Hot context (todo 548): hourly rebuild of the current-state file, and one build now so it exists.
+install -m 0644 deploy/rag-hot-context.service deploy/rag-hot-context.timer /etc/systemd/system/
+systemctl daemon-reload
+systemctl enable --now rag-hot-context.timer
+systemctl start rag-hot-context.service || { echo "ERROR: hot-context build failed" >&2; journalctl -u rag-hot-context -n 20 --no-pager >&2; exit 1; }
+
 # Keep the forced-command receive script (deploy/receive.sh) in sync with the repo
 install -m 0755 deploy/receive.sh /usr/local/sbin/notes-rag-receive
 
