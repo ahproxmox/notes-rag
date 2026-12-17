@@ -47,6 +47,7 @@ ALLOWED_ALGS = ['RS256']
 PROTECTED_PATHS = {
     '/search', '/search/stream', '/retrieve', '/similar',
     '/api/search', '/api/search/stream', '/api/retrieve', '/api/similar',
+    '/api/hot-context',  # a digest of the notes (todo 548): same scope as reading them
 }
 # ... and prefixes. /api/notes/* covers /api/notes/search, /recent and
 # GET/PATCH /api/notes/{filename}; /api/notes/create belongs to the admin group.

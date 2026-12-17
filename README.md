@@ -461,6 +461,13 @@ Open `http://localhost:8080` to use the chat UI.
 | `LLM_BASE_URL` | `https://openrouter.ai/api/v1` | Override for local LLMs |
 | `RAG_PORT` | `8080` | API port |
 | `RAG_CONFIG_PATH` | `./indexer.yaml` | Config file path |
+
+**Hot context** (todo 548): `features/hot_context.py` writes a size-capped current-state file
+(in-progress todos, todos waiting on a decision, active projects, recent sessions, context and
+supersessions) to `<workspace>/notes-rag-generated/hot-context.md`. `deploy/rag-hot-context.timer` rebuilds it
+hourly, `GET /api/hot-context` serves it (index read scope), and `notes-rag-generated/` is never indexed.
+`hot_context_max_chars` in `indexer.yaml` sets the cap (default 6000). When over the cap, the
+lowest-confidence items go first, then the oldest.
 | `VAULT_ADDR` | — | Optional. Enables HashiCorp Vault secret fetch on startup |
 | `RAG_WRITES_ENABLED` | unset (read-only) | `1` allows mutating routes; overrides `writes_enabled` in `indexer.yaml`. See [docs/threat-model.md](docs/threat-model.md) |
 

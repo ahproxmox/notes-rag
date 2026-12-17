@@ -9,6 +9,8 @@ exclude:
   - tmp
   - temp
   - docs-archive
+  - notes-rag-generated   # hot-context.md (todo 548): never index our own output. Excludes match any
+                          # path component by name, hence the specific folder name.
 
 chunk_size: 500
 chunk_overlap: 100
@@ -37,3 +39,8 @@ watcher: true
 # News/filings ingested via POST /ingest are unbounded by default. Set to a
 # number of days (or RAG_NEWS_RETENTION_DAYS) to expire older ones hourly.
 # news_retention_days: 90
+
+# Hot context (todo 548): size-capped "current state" file, rebuilt hourly by
+# deploy/rag-hot-context.timer and served at GET /api/hot-context.
+# hot_context_path defaults to <workspace>/notes-rag-generated/hot-context.md.
+hot_context_max_chars: 6000

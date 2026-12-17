@@ -1,0 +1,11 @@
+[Unit]
+Description=Rebuild the notes-rag hot-context file (features/hot_context.py, todo 548)
+After=rag.service
+
+[Service]
+Type=oneshot
+WorkingDirectory=/opt/rag
+ExecStart=/opt/rag/venv/bin/python -m features.hot_context
+Nice=10
+IOSchedulingClass=idle
+TimeoutStartSec=5min

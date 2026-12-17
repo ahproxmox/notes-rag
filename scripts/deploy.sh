@@ -53,6 +53,24 @@ install -m 0644 deploy/rag-bench-retrieve.service deploy/rag-bench-retrieve.time
 systemctl daemon-reload
 systemctl enable --now rag-bench-retrieve.timer rag-bench-answer.timer
 
+# Hot context (todo 548): hourly rebuild of the current-state file, and one build now so it exists.
+install -m 0644 deploy/rag-hot-context.service deploy/rag-hot-context.timer /etc/systemd/system/
+# The job must read the same config as rag: copy rag's RAG_* settings (from its unit and drop-ins).
+mkdir -p /etc/systemd/system/rag-hot-context.service.d
+{
+  echo '# Written by scripts/deploy.sh from `systemctl show rag`. Do not edit; change rag instead.'
+  echo '[Service]'
+  systemctl show rag -p Environment --value | tr ' ' '\n' | grep '^RAG_' | sed 's/^/Environment=/' || true
+} > /etc/systemd/system/rag-hot-context.service.d/rag-env.conf
+systemctl daemon-reload
+systemctl enable --now rag-hot-context.timer
+# A failed build is reported, not fatal: rag is already restarted, and a missing optional source
+# must not block every later deploy. The job's own exit 1 shows in systemctl --failed.
+if ! systemctl start rag-hot-context.service; then
+  echo "WARNING: hot-context build failed; the timer will retry hourly" >&2
+  journalctl -u rag-hot-context -n 20 --no-pager >&2 || true
+fi
+
 # Keep the forced-command receive script (deploy/receive.sh) in sync with the repo
 install -m 0755 deploy/receive.sh /usr/local/sbin/notes-rag-receive
 
