@@ -24,6 +24,11 @@ rerank: true
 watch_extra:
   - /mnt/Obsidian
 
+# Always-fresh indexing on file events. With `watcher: false`, changed files are re-indexed
+# when a search comes in instead (core/freshness.py); reindex_max_files and
+# reindex_max_seconds limit how much one search may do (defaults 20 and 5).
+watcher: true
+
 # News/filings ingested via POST /ingest are unbounded by default. Set to a
 # number of days (or RAG_NEWS_RETENTION_DAYS) to expire older ones hourly.
 # news_retention_days: 90

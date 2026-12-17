@@ -125,6 +125,15 @@ class Store:
                 embedding float[{self._vec_dim}]
             )
         ''')
+        # What each file looked like when it was last indexed (core/freshness.py).
+        self._conn.execute('''
+            CREATE TABLE IF NOT EXISTS index_files (
+                source TEXT PRIMARY KEY,
+                mtime_ns INTEGER NOT NULL,
+                size INTEGER NOT NULL,
+                hash TEXT NOT NULL
+            )
+        ''')
         self._conn.execute('CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL)')
         self._conn.commit()
 
@@ -134,6 +143,20 @@ class Store:
 
     def set_meta(self, key: str, value: str):
         self._conn.execute('INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)', (key, value))
+        self._conn.commit()
+
+    @property
+    def embed_fn(self):
+        return self._embed_fn
+
+    def file_states(self) -> dict[str, tuple[int, int, str]]:
+        """{source: (mtime_ns, size, hash)} for every indexed file."""
+        rows = self._conn.execute('SELECT source, mtime_ns, size, hash FROM index_files').fetchall()
+        return {r[0]: (r[1], r[2], r[3]) for r in rows}
+
+    def set_file_state(self, source: str, mtime_ns: int, size: int, hash_: str):
+        self._conn.execute('INSERT OR REPLACE INTO index_files (source, mtime_ns, size, hash) VALUES (?, ?, ?, ?)',
+                           (source, mtime_ns, size, hash_))
         self._conn.commit()
 
     def ensure_embedding_meta(self, expected: dict[str, str]):
@@ -218,6 +241,7 @@ class Store:
                 cur.execute(f'DELETE FROM chunks_fts WHERE rowid IN ({placeholders})', old_ids)
                 cur.execute(f'DELETE FROM chunks_vec WHERE chunk_id IN ({placeholders})', old_ids)
                 cur.execute('DELETE FROM chunks WHERE source = ?', (source,))
+            cur.execute('DELETE FROM index_files WHERE source = ?', (source,))
         except BaseException:
             conn.rollback()
             raise

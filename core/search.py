@@ -443,9 +443,15 @@ async def search_stream(
     project: str | None = None,
     include_superseded: bool = False,
     scope: str | None = None,
+    index: dict | None = None,
 ) -> AsyncGenerator[str, None]:
-    """Streaming RAG search with intent routing — yields SSE-formatted events."""
+    """Streaming RAG search with intent routing — yields SSE-formatted events.
+
+    `index` (from freshness.ensure_fresh) is added to the `retrieved` event.
+    """
     def sse(obj: dict) -> str:
+        if index is not None and obj['type'] == 'retrieved':
+            obj = {**obj, 'index': index}
         return f"data: {json.dumps(obj)}\n\n"
 
     # Todo short-circuit
@@ -528,6 +534,8 @@ if __name__ == '__main__':
     import sys
     query = ' '.join(sys.argv[1:]) or 'What SSH setup do I have?'
     print(f'Query: {query}\n')
+    from core.freshness import ensure_fresh
+    ensure_fresh()
     answer, sources, _ = search(query)
     print(f'Answer:\n{answer}\n')
     print(f'Sources: {sources}')

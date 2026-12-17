@@ -1,8 +1,9 @@
-from fastapi import FastAPI, Query, HTTPException, APIRouter, Request, Response
+from fastapi import Depends, FastAPI, Query, HTTPException, APIRouter, Request, Response
 from fastapi.responses import FileResponse, HTMLResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 from typing import Literal
+from core.freshness import ensure_fresh
 from core.health import health as health_state
 from core.metrics import metrics
 from core.search import search, search_filtered, search_with_weights, search_stream, similar, get_stats, retrieve_hybrid, retrieve
@@ -684,8 +685,13 @@ def workspace_file(path: str):
 
 # ── API: search ───────────────────────────────────────────────────────────────
 
+def _with_index(body: dict, index: dict | None) -> dict:
+    """Say how current the index is, when this search checked it (core/freshness.py)."""
+    return body if index is None else {**body, 'index': index}
+
+
 @api.post('/search')
-def search_endpoint(req: SearchRequest):
+def search_endpoint(req: SearchRequest, index: dict | None = Depends(ensure_fresh)):
     if req.bm25_weight is not None and req.vector_weight is not None:
         answer, sources, chunks = search_with_weights(req.query, req.bm25_weight, req.vector_weight,
                                                       include_superseded=req.include_superseded,
@@ -701,30 +707,30 @@ def search_endpoint(req: SearchRequest):
                                          project=req.project,
                                          include_superseded=req.include_superseded,
                                          scope=req.scope)
-    return {'answer': answer, 'sources': sources, 'chunks': chunks}
+    return _with_index({'answer': answer, 'sources': sources, 'chunks': chunks}, index)
 
 @api.post('/search/stream')
-async def search_stream_endpoint(req: SearchRequest):
+async def search_stream_endpoint(req: SearchRequest, index: dict | None = Depends(ensure_fresh)):
     return StreamingResponse(
         search_stream(req.query, folder=req.folder, wing=req.wing, room=req.room,
                       project=req.project, include_superseded=req.include_superseded,
-                      scope=req.scope),
+                      scope=req.scope, index=index),
         media_type='text/event-stream',
         headers={'Cache-Control': 'no-cache', 'X-Accel-Buffering': 'no'},
     )
 
 @api.post('/retrieve')
-def retrieve_endpoint(req: RetrieveRequest):
+def retrieve_endpoint(req: RetrieveRequest, index: dict | None = Depends(ensure_fresh)):
     """Hybrid retrieval only — no LLM synthesis. For agents that just need the chunks."""
     chunks = retrieve(req.query, k=req.k, folder=req.folder, wing=req.wing, room=req.room,
                       project=req.project, include_superseded=req.include_superseded,
                       scope=req.scope, rerank=req.rerank)
-    return {'chunks': chunks}
+    return _with_index({'chunks': chunks}, index)
 
 @api.post('/similar')
-def similar_endpoint(req: SimilarRequest):
+def similar_endpoint(req: SimilarRequest, index: dict | None = Depends(ensure_fresh)):
     results = similar(req.query, k=req.k)
-    return {'results': results}
+    return _with_index({'results': results}, index)
 
 
 
@@ -1018,7 +1024,7 @@ def notes_create(req: NoteCreateRequest):
 # ── API: notes (search, fetch, update) ───────────────────────────────────────
 
 @api.post('/notes/search')
-def notes_search(req: NoteSearchRequest):
+def notes_search(req: NoteSearchRequest, index: dict | None = Depends(ensure_fresh)):
     """Keyword+vector search returning deduplicated note-level results."""
     chunks = retrieve(req.query, k=8, scope='notes')  # chunks only; no LLM synthesis
     note_map: dict[str, dict] = {}
@@ -1053,7 +1059,7 @@ def notes_search(req: NoteSearchRequest):
                             title = line.partition(':')[2].strip().strip('"\'')
                             break
         r['title'] = title
-    return {'results': results}
+    return _with_index({'results': results}, index)
 
 
 @api.get('/notes/recent')

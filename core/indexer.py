@@ -1,3 +1,4 @@
+import hashlib
 import os
 import re
 import yaml
@@ -182,6 +183,24 @@ def chunk_file(path, workspace, cfg):
 
     return chunks
 
+def file_hash(path):
+    with open(path, 'rb') as f:
+        return hashlib.sha256(f.read()).hexdigest()
+
+def _store_file(path, cfg, store):
+    """Chunk and store one file, then record what it looked like. Returns the chunk count."""
+    # Taken before reading the text: an edit made meanwhile leaves a stale record, so it is noticed.
+    st = os.stat(path)
+    digest = file_hash(path)
+    chunks = chunk_file(Path(path), Path(cfg['workspace']), cfg)
+    if chunks:
+        store.upsert_file(str(path), chunks)
+    else:
+        # File exists but is now empty — drop its stale chunks.
+        store.delete_file(str(path))
+    store.set_file_state(str(path), st.st_mtime_ns, st.st_size, digest)
+    return len(chunks)
+
 def index_file(path, cfg=None, embeddings=None, store=None):
     if cfg is None:
         cfg = load_config()
@@ -189,15 +208,9 @@ def index_file(path, cfg=None, embeddings=None, store=None):
         embeddings = get_embeddings(cfg)
     if store is None:
         store = get_store(cfg, embeddings)
-    workspace = cfg['workspace']
     try:
-        chunks = chunk_file(Path(path), Path(workspace), cfg)
-        if chunks:
-            store.upsert_file(str(path), chunks)
-        else:
-            # File exists but is now empty — drop its stale chunks.
-            store.delete_file(str(path))
-        print(f'[indexer] {path} -> {len(chunks)} chunks', flush=True)
+        count = _store_file(path, cfg, store)
+        print(f'[indexer] {path} -> {count} chunks', flush=True)
         health.record_success(path)
     except Exception as e:
         # Fail loud: record for /health + Pushgateway, then let the caller see it.
@@ -263,11 +276,7 @@ def build_index():
 
     for i, path in enumerate(md_files):
         try:
-            chunks = chunk_file(path, Path(workspace), cfg)
-            if chunks:
-                store.upsert_file(str(path), chunks)
-            else:
-                store.delete_file(str(path))
+            _store_file(path, cfg, store)
             if (i + 1) % 50 == 0:
                 print(f'[indexer] {i + 1}/{len(md_files)} files indexed...', flush=True)
         except Exception as e:
