@@ -183,8 +183,9 @@ class MarkdownHandler(FileSystemEventHandler):
             return
         try:
             # Run supersession sweep — detects if this file supersedes similar notes
-            from features.lifecycle import supersession_sweep
+            from features.lifecycle import decision_supersession_sweep, supersession_sweep
             supersession_sweep(self.store, path)
+            decision_supersession_sweep(self.store, path)  # typed decisions (todo 546)
         except Exception as e:
             print(f'[watcher] error in supersession sweep for {path}: {e}', flush=True)
             health.record_failure(path, f'supersession_sweep: {e}')

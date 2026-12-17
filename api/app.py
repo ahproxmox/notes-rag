@@ -82,6 +82,7 @@ class SearchRequest(BaseModel):
     project: str | None = None
     include_superseded: bool = False
     scope: Literal['notes', 'news', 'all'] | None = None
+    type: Literal['decision', 'fix', 'config-change', 'open-question'] | None = None  # todo 546
 
 
 class RetrieveRequest(BaseModel):
@@ -98,6 +99,7 @@ class RetrieveRequest(BaseModel):
     include_superseded: bool = False
     scope: Literal['notes', 'news', 'all'] = 'notes'
     rerank: bool = True
+    type: Literal['decision', 'fix', 'config-change', 'open-question'] | None = None  # todo 546
 
     @model_validator(mode='after')
     def _query_or_ids(self):
@@ -706,12 +708,12 @@ def search_endpoint(req: SearchRequest, index: dict | None = Depends(ensure_fres
         answer, sources, chunks = search_with_weights(req.query, req.bm25_weight, req.vector_weight,
                                                       include_superseded=req.include_superseded,
                                                       scope=req.scope)
-    elif req.exclude_sources:
+    elif req.exclude_sources or req.type:
         answer, sources, chunks = search_filtered(req.query, req.exclude_sources,
                                                   folder=req.folder, wing=req.wing, room=req.room,
                                                   project=req.project,
                                                   include_superseded=req.include_superseded,
-                                                  scope=req.scope)
+                                                  scope=req.scope, obs_type=req.type)
     else:
         answer, sources, chunks = search(req.query, folder=req.folder, wing=req.wing, room=req.room,
                                          project=req.project,
@@ -738,7 +740,7 @@ def retrieve_endpoint(req: RetrieveRequest, index: dict | None = Depends(ensure_
         return {'chunks': chunks, 'missing': missing}
     chunks = retrieve(req.query, k=req.k, mode=req.mode, folder=req.folder, wing=req.wing, room=req.room,
                       project=req.project, include_superseded=req.include_superseded,
-                      scope=req.scope, rerank=req.rerank)
+                      scope=req.scope, rerank=req.rerank, obs_type=req.type)
     return _with_index({'chunks': chunks}, index)
 
 @api.post('/similar')
