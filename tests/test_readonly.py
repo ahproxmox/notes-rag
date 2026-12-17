@@ -123,3 +123,10 @@ def test_reads_work_in_read_only_mode(client):
 def test_health_reports_the_mode(client):
     assert client(False).get('/health').json()['writes_enabled'] is False
     assert client(True).get('/api/health').json()['writes_enabled'] is True
+
+
+@pytest.mark.parametrize('path', ['/search', '/search/stream', '/retrieve', '/similar'])
+def test_legacy_query_aliases_are_not_writes(client, path):
+    assert not readonly.is_write('POST', path)
+    # Reaches the handler (422 for the empty body), not the gate's 403.
+    assert client(False).post(path, json={}).status_code == 422

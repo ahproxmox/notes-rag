@@ -20,7 +20,8 @@ done
 
 # Todo 549: the code default is read-only. CT 111 needs writes (todos, notes, ingest), so a deploy
 # that comes up read-only (writes_enabled missing from the config it loads) must fail, not go quiet.
-if ! curl -sf http://localhost:8080/health | grep -q '"writes_enabled":true'; then
+if ! curl -sf http://localhost:8080/api/health \
+    | python3 -c 'import json,sys; sys.exit(0 if json.load(sys.stdin).get("writes_enabled") is True else 1)'; then
   echo "ERROR: rag came up read-only. Set writes_enabled: true in the config it loads (indexer.yaml or RAG_CONFIG_PATH) or RAG_WRITES_ENABLED=1" >&2
   exit 1
 fi

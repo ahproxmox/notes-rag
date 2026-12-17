@@ -31,6 +31,8 @@ MUTATING_METHODS = {'POST', 'PUT', 'PATCH', 'DELETE'}
 # POST routes that only read: the body carries a query, nothing is written.
 READ_ONLY_POSTS = {
     '/api/search', '/api/search/stream', '/api/retrieve', '/api/similar',
+    # Legacy root aliases of the same handlers (app.add_api_route), still used by older callers.
+    '/search', '/search/stream', '/retrieve', '/similar',
     '/api/notes/search',
     '/api/links/scan',  # proposes link candidates; /links/confirm and /links/reject write
 }
