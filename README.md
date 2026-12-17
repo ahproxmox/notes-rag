@@ -451,8 +451,8 @@ Open `http://localhost:8080` to use the chat UI.
 
 **Hot context** (todo 548): `features/hot_context.py` writes a size-capped current-state file
 (in-progress todos, todos waiting on a decision, active projects, recent sessions, context and
-supersessions) to `<workspace>/generated/hot-context.md`. `deploy/rag-hot-context.timer` rebuilds it
-hourly, `GET /api/hot-context` serves it (index read scope), and `generated/` is never indexed.
+supersessions) to `<workspace>/notes-rag-generated/hot-context.md`. `deploy/rag-hot-context.timer` rebuilds it
+hourly, `GET /api/hot-context` serves it (index read scope), and `notes-rag-generated/` is never indexed.
 `hot_context_max_chars` in `indexer.yaml` sets the cap (default 6000). When over the cap, the
 lowest-confidence items go first, then the oldest.
 | `VAULT_ADDR` | — | Optional. Enables HashiCorp Vault secret fetch on startup |

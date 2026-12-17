@@ -18,7 +18,7 @@ DEFAULT_MAX_CHARS). Overflow rule: while over the cap, drop the item with the lo
 (features/lifecycle.py, by folder), and among equals the oldest. A footer says how many were dropped.
 Every item is one line, cut to ITEM_MAX_CHARS.
 
-Output: `hot_context_path` (default <workspace>/generated/hot-context.md). `generated` is in the
+Output: `hot_context_path` (default <workspace>/notes-rag-generated/hot-context.md). `notes-rag-generated` is in the
 indexer's exclude list, so the file is never indexed and never echoes back into search results.
 A source that fails to load is named in the file and makes the command exit 1 (fail loud), after
 the rest has been written.
@@ -36,6 +36,8 @@ import yaml
 from features.lifecycle import confidence_for_folder
 
 DEFAULT_MAX_CHARS = 6000
+# Excludes match any path component by name, so the folder needs a name no real notes folder has.
+GENERATED_DIR = 'notes-rag-generated'
 ITEM_MAX_CHARS = 220
 SESSION_DAYS = 7
 SESSION_LIMIT = 10
@@ -43,6 +45,7 @@ CONTEXT_DAYS = 30
 SUPERSESSION_DAYS = 30
 DECISION_HEADING = re.compile(r'^#{2,4}\s*(decisions? (needed|for angelo|to make|pending)|open questions?)\b',
                               re.IGNORECASE | re.MULTILINE)
+# 'todo' is not a valid status to write, but the kanban parser shows it as pending, so match the board.
 OPEN_STATUSES = {'pending', 'in_progress', 'todo'}
 SECTIONS = ['In progress', 'Waiting on a decision', 'Active projects', 'Recent sessions',
             'Recent context', 'Recent supersessions']
@@ -234,7 +237,7 @@ def build(cfg: dict, today: date | None = None, now: datetime | None = None) -> 
 
 
 def output_path(cfg: dict) -> Path:
-    return Path(cfg.get('hot_context_path') or Path(cfg['workspace']) / 'generated' / 'hot-context.md')
+    return Path(cfg.get('hot_context_path') or Path(cfg['workspace']) / GENERATED_DIR / 'hot-context.md')
 
 
 def write(cfg: dict, text: str) -> Path:

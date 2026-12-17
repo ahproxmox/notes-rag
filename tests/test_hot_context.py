@@ -148,7 +148,7 @@ def test_missing_index_is_reported_not_hidden(ws):
 
 
 def test_main_writes_file_and_exit_code(ws, monkeypatch):
-    out = ws.root / 'generated' / 'hot-context.md'
+    out = ws.root / hc.GENERATED_DIR / 'hot-context.md'
     monkeypatch.setattr('core.indexer.load_config', lambda: ws.cfg)
     assert hc.main() == 0 and out.read_text().startswith('# Current state')
     monkeypatch.setattr('core.indexer.load_config', lambda: ws.cfg | {'db_path': '/nonexistent/rag.db'})
@@ -158,8 +158,8 @@ def test_main_writes_file_and_exit_code(ws, monkeypatch):
 def test_generated_folder_is_excluded_from_indexing():
     from core.indexer import load_config
     cfg = load_config()
-    assert 'generated' in cfg['exclude']
-    assert hc.output_path({'workspace': '/w'}).parts[-2] == 'generated'
+    assert hc.GENERATED_DIR in cfg['exclude'] and 'generated' not in cfg['exclude']
+    assert hc.output_path({'workspace': '/w'}).parts[-2] == hc.GENERATED_DIR
 
 
 # ── API ───────────────────────────────────────────────────────────────────────
