@@ -47,11 +47,15 @@ def _reason(confidence: float, decay: float) -> str:
 def select_candidates(store, limit: int = 10) -> list[dict]:
     """Stalest notes first, by confidence × decay (the same multiplier search applies)."""
     marks = ','.join('?' * len(SKIP_FOLDERS))
+    # Typed observation chunks (todo 546) decay at their own rate; an open question going stale
+    # fast must not make its whole note look stale, so judge the note by its untyped chunks.
+    cols = {r[1] for r in store._conn.execute('PRAGMA table_info(chunks)')}
+    untyped = 'AND obs_type IS NULL' if 'obs_type' in cols else ''
     rows = store._conn.execute(
         f"""SELECT source, MAX(filename), MAX(folder), MIN(confidence), MIN(decay_factor), MAX(last_updated)
             FROM chunks
             WHERE (superseded_by IS NULL OR superseded_by = '')
-              AND COALESCE(folder, '') NOT IN ({marks})
+              AND COALESCE(folder, '') NOT IN ({marks}) {untyped}
             GROUP BY source""",
         sorted(SKIP_FOLDERS),
     ).fetchall()

@@ -220,3 +220,44 @@ def test_review_queue_includes_resurfaced(env, client, tmp_path):
     with patch('api.app._review_notes_dir', str(tmp_path / 'empty')):
         body = client.get('/api/review/queue').json()
     assert sources(body['resurfaced']) == {'old.md'}
+
+
+# ── indexer, directly (chunk_file) ─────────────────────────────────────────────
+
+def _chunks(tmp_path, text):
+    from core.indexer import chunk_file
+    ws = tmp_path / 'cw'
+    (ws / 'context').mkdir(parents=True, exist_ok=True)
+    p = ws / 'context' / 'n.md'
+    p.write_text(text, encoding='utf-8')
+    cfg = {'workspace': str(ws), 'chunk_size': 500, 'chunk_overlap': 100}
+    return chunk_file(p, ws, cfg)
+
+
+def test_chunk_file_last_verified_extends_last_updated(tmp_path):
+    meta = _chunks(tmp_path, note(ago(400), last_verified=ago(2)))[0].metadata
+    assert meta['last_updated'] == ago(2) and meta['decay_factor'] > 0.99
+    quoted = _chunks(tmp_path, note(ago(400), last_verified=f"'{ago(3)}'"))[0].metadata
+    assert quoted['last_updated'] == ago(3)
+
+
+def test_chunk_file_archived_sets_marker_without_overriding_superseded(tmp_path):
+    assert _chunks(tmp_path, note(ago(5), archived=ago(1)))[0].metadata['superseded_by'] == ARCHIVED_MARKER
+    assert _chunks(tmp_path, note(ago(5), archived='true'))[0].metadata['superseded_by'] == ARCHIVED_MARKER
+    both = _chunks(tmp_path, note(ago(5), archived=ago(1), superseded_by='new.md'))[0].metadata
+    assert both['superseded_by'] == 'new.md'
+    assert _chunks(tmp_path, note(ago(5)))[0].metadata['superseded_by'] is None
+
+
+def test_typed_chunks_do_not_make_a_note_stale(env):
+    """With todo 546's obs_type column, a fast-decaying typed chunk must not flag the whole note."""
+    p = env.add('context/fresh.md', note(ago(20)))
+    try:
+        env.store._conn.execute('ALTER TABLE chunks ADD COLUMN obs_type TEXT')
+    except Exception:
+        pass  # already there (546 merged)
+    env.store._conn.execute(
+        "INSERT INTO chunks (source, filename, folder, headers, content, confidence, last_updated, decay_factor, obs_type) "
+        "VALUES (?, 'fresh.md', 'context', 'Observations > open-question', 'q?', 1.0, ?, 0.2, 'open-question')",
+        (str(p), ago(20)))
+    assert resurface.select_candidates(env.store) == []
