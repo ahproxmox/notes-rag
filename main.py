@@ -90,11 +90,19 @@ if __name__ == '__main__':
     import infra.caldav_bridge as caldav_bridge
     caldav_bridge.start_poller()
 
-    print('[main] starting watcher...', flush=True)
-    t = threading.Thread(target=run_watcher, daemon=True)
-    t.start()
+    from core.freshness import sync, watcher_enabled
+    from core.indexer import load_config
+    cfg = load_config()
+    if watcher_enabled(cfg):
+        print('[main] starting watcher...', flush=True)
+        t = threading.Thread(target=run_watcher, daemon=True)
+        t.start()
+        time.sleep(2)
+    else:
+        # Catch up on everything changed while the service was down, without the per-search limit.
+        from core.search import get_store
+        print(f'[main] watcher off; index synced: {sync(get_store(), cfg)}', flush=True)
 
-    time.sleep(2)
     port = os.environ.get('RAG_PORT', 8080)
     print(f'[main] starting API on :{port}', flush=True)
     run_api()
