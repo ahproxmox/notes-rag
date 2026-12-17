@@ -267,7 +267,7 @@ class Store:
             params.extend(scope_params)
         sql = f'''
             SELECT c.content, c.source, c.filename, c.folder, c.headers, c.wing, c.room, c.project,
-                   c.confidence, c.decay_factor, c.superseded_by, c.last_updated
+                   c.confidence, c.decay_factor, c.superseded_by, c.last_updated, c.id
             FROM chunks_fts
             JOIN chunks c ON c.id = chunks_fts.rowid
             WHERE {' AND '.join(where)}
@@ -283,7 +283,7 @@ class Store:
                           'headers': r[4], 'wing': r[5], 'room': r[6], 'project': r[7],
                           'confidence': float(r[8]) if r[8] is not None else 1.0,
                           'decay_factor': float(r[9]) if r[9] is not None else 1.0,
-                          'superseded_by': r[10], 'last_updated': r[11]},
+                          'superseded_by': r[10], 'last_updated': r[11], 'chunk_id': r[12]},
             )
             for r in rows
         ]
@@ -329,7 +329,7 @@ class Store:
 
         sql = f'''
             SELECT c.content, c.source, c.filename, c.folder, c.headers, c.wing, c.room, c.project,
-                   c.confidence, c.decay_factor, c.superseded_by, c.last_updated, v.distance
+                   c.confidence, c.decay_factor, c.superseded_by, c.last_updated, v.distance, c.id
             FROM chunks_vec v
             JOIN chunks c ON c.id = v.chunk_id
             WHERE {' AND '.join(['v.embedding MATCH ?', 'k = ?'] + filters)}
@@ -358,10 +358,26 @@ class Store:
                           'confidence': float(r[8]) if r[8] is not None else 1.0,
                           'decay_factor': float(r[9]) if r[9] is not None else 1.0,
                           'superseded_by': r[10], 'last_updated': r[11],
-                          'similarity': 1.0 - float(r[12])},
+                          'similarity': 1.0 - float(r[12]), 'chunk_id': r[13]},
             )
             for r in rows
         ]
+
+    def get_chunks(self, ids: list[int]) -> list[dict]:
+        """Stored chunks by id, in the order asked for. Unknown ids are left out."""
+        if not ids:
+            return []
+        marks = ','.join('?' * len(ids))
+        rows = self._conn.execute(
+            f'SELECT id, source, filename, folder, headers, content FROM chunks WHERE id IN ({marks})', ids,
+        ).fetchall()
+        by_id = {r[0]: dict(zip(('id', 'source', 'filename', 'folder', 'headers', 'content'), r)) for r in rows}
+        return [by_id[i] for i in dict.fromkeys(ids) if i in by_id]
+
+    def source_text(self, source: str) -> str:
+        """All stored chunks of a source, in order. Neighbouring chunks may repeat their overlap."""
+        rows = self._conn.execute('SELECT content FROM chunks WHERE source = ? ORDER BY id', (source,)).fetchall()
+        return '\n\n'.join(r[0] for r in rows)
 
     def prune_older_than(self, folders: tuple[str, ...], days: int) -> int:
         """Delete every source in `folders` whose newest chunk is older than `days`.

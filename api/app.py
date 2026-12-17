@@ -1,11 +1,11 @@
 from fastapi import FastAPI, Query, HTTPException, APIRouter, Request, Response
 from fastapi.responses import FileResponse, HTMLResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
-from pydantic import BaseModel
+from pydantic import BaseModel, Field, model_validator
 from typing import Literal
 from core.health import health as health_state
 from core.metrics import metrics
-from core.search import search, search_filtered, search_with_weights, search_stream, similar, get_stats, retrieve_hybrid, retrieve
+from core.search import search, search_filtered, search_with_weights, search_stream, similar, get_stats, retrieve_hybrid, retrieve, expand
 from features.research import research
 from features.entities import EntityStore
 from features import links
@@ -84,8 +84,12 @@ class SearchRequest(BaseModel):
 
 
 class RetrieveRequest(BaseModel):
-    query: str
+    query: str | None = None
     k: int = 8
+    mode: Literal['chunks', 'compact'] = 'chunks'
+    # Second step of mode=compact: fetch these hits in full instead of searching.
+    ids: list[int] | None = Field(default=None, min_length=1, max_length=20)
+    detail: Literal['chunk', 'note'] = 'chunk'
     folder: str | None = None
     wing: str | None = None
     room: str | None = None
@@ -93,6 +97,12 @@ class RetrieveRequest(BaseModel):
     include_superseded: bool = False
     scope: Literal['notes', 'news', 'all'] = 'notes'
     rerank: bool = True
+
+    @model_validator(mode='after')
+    def _query_or_ids(self):
+        if (self.query is None) == (self.ids is None):
+            raise ValueError('pass either query (to search) or ids (to expand earlier hits)')
+        return self
 
 
 class SimilarRequest(BaseModel):
@@ -716,7 +726,11 @@ async def search_stream_endpoint(req: SearchRequest):
 @api.post('/retrieve')
 def retrieve_endpoint(req: RetrieveRequest):
     """Hybrid retrieval only — no LLM synthesis. For agents that just need the chunks."""
-    chunks = retrieve(req.query, k=req.k, folder=req.folder, wing=req.wing, room=req.room,
+    # Two-step use: {query, mode: compact} lists the hits, then {ids, detail} fetches the ones worth reading.
+    if req.ids is not None:
+        chunks, missing = expand(req.ids, detail=req.detail)
+        return {'chunks': chunks, 'missing': missing}
+    chunks = retrieve(req.query, k=req.k, mode=req.mode, folder=req.folder, wing=req.wing, room=req.room,
                       project=req.project, include_superseded=req.include_superseded,
                       scope=req.scope, rerank=req.rerank)
     return {'chunks': chunks}

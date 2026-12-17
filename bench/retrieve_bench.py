@@ -35,29 +35,30 @@ def load_queries(paths):
     return out
 
 
-def retrieve(endpoint, query, scope, k):
+def retrieve(endpoint, query, scope, k, mode='chunks'):
     t0 = time.perf_counter()
-    resp = requests.post(f'{endpoint}/retrieve', json={'query': query, 'k': k, 'scope': scope},
+    resp = requests.post(f'{endpoint}/retrieve', json={'query': query, 'k': k, 'scope': scope, 'mode': mode},
                          headers=auth_headers(), timeout=30)
     resp.raise_for_status()
     elapsed = time.perf_counter() - t0
     # Unique filenames in rank order (several chunks can come from one file).
-    sources = list(dict.fromkeys(c['source'] for c in resp.json()['chunks']))
-    return sources, elapsed
+    sources = list(dict.fromkeys(Path(c['path']).name if mode == 'compact' else c['source']
+                                 for c in resp.json()['chunks']))
+    return sources, elapsed, len(resp.text)
 
 
-def run(endpoint, queries, scope, k):
+def run(endpoint, queries, scope, k, mode='chunks'):
     rows = []
     for q in queries:
         try:
-            sources, elapsed = retrieve(endpoint, q['query'], scope, k)
+            sources, elapsed, chars = retrieve(endpoint, q['query'], scope, k, mode)
         except Exception as e:  # noqa: BLE001 - reported per query, counted below
             rows.append({'id': q['id'], 'set': q['set'], 'error': str(e)})
             continue
         exp = q['expected_sources']
         rows.append({
             'id': q['id'], 'set': q['set'], 'category': q.get('category'), 'query': q['query'],
-            'expected': exp, 'sources': sources, 'latency': elapsed,
+            'expected': exp, 'sources': sources, 'latency': elapsed, 'chars': chars,
             'p': precision_at_k(sources, exp), 'r': recall_at_k(sources, exp), 'rr': reciprocal_rank(sources, exp),
         })
     return rows
@@ -76,6 +77,7 @@ def summarise(rows):
         'mrr': statistics.mean(r['rr'] for r in ok),
         'latency_p50': statistics.median(lat),
         'latency_max': lat[-1],
+        'response_chars': statistics.mean(r['chars'] for r in ok),
     }
 
 
@@ -85,18 +87,21 @@ def main():
     ap.add_argument('--queries', action='append', help=f'queries YAML (repeatable; default {DEFAULT_QUERIES})')
     ap.add_argument('--scope', action='append', choices=['notes', 'news', 'all'], help='repeatable; default notes')
     ap.add_argument('--k', type=int, default=8)
+    ap.add_argument('--mode', choices=['chunks', 'compact'], default='chunks',
+                    help='compact: index of hits without their text (todo 547)')
     ap.add_argument('--output', help='write per-query rows + summaries as JSON')
     args = ap.parse_args()
 
     queries = load_queries(args.queries or [DEFAULT_QUERIES])
     report = {}
     for scope in args.scope or ['notes']:
-        rows = run(args.endpoint, queries, scope, args.k)
+        rows = run(args.endpoint, queries, scope, args.k, args.mode)
         report[scope] = {'summary': summarise(rows), 'rows': rows}
         s = report[scope]['summary']
         print(f"scope={scope:<6} n={s['count']} errors={s['errors']} "
               f"P@k={s.get('precision_at_k', 0):.3f} R@k={s.get('recall_at_k', 0):.3f} "
-              f"MRR={s.get('mrr', 0):.3f} p50={s.get('latency_p50', 0):.2f}s max={s.get('latency_max', 0):.2f}s")
+              f"MRR={s.get('mrr', 0):.3f} p50={s.get('latency_p50', 0):.2f}s max={s.get('latency_max', 0):.2f}s "
+              f"chars={s.get('response_chars', 0):.0f}")
         for r in rows:
             if 'error' in r:
                 print(f"  ERROR q{r['id']} ({r['set']}): {r['error']}")
