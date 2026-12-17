@@ -50,6 +50,39 @@ def get_md_files(workspace, exclude):
         files.append(path)
     return files
 
+OBS_SECTION = re.compile(r'^##[ \t]+Observations[ \t]*\n(.*?)(?=^#{1,2}[ \t]|\Z)', re.MULTILINE | re.DOTALL | re.IGNORECASE)
+OBS_BULLET = re.compile(r'^[-*][ \t]+(decision|fix|config-change|open-question)[ \t]*:[ \t]*(.+)$', re.IGNORECASE)
+
+
+def extract_observations(body: str) -> tuple[str, list[tuple[str, str]]]:
+    """Pull typed bullets out of a `## Observations` section (todo 546).
+
+    Returns (body without the typed bullets, [(type, text)]). A bullet's indented continuation
+    lines belong to it. Untyped lines stay in the body, so nothing written in the section is lost;
+    a section left with only its heading is dropped.
+    """
+    m = OBS_SECTION.search(body)
+    if not m:
+        return body, []
+    observations: list[tuple[str, str]] = []
+    keep: list[str] = []
+    current = None
+    for line in m.group(1).splitlines():
+        b = OBS_BULLET.match(line.strip()) if not line.startswith((' ', '\t')) else None
+        if b:
+            current = [b.group(1).lower(), b.group(2).strip()]
+            observations.append(current)
+        elif current is not None and line.startswith((' ', '\t')) and line.strip():
+            current[1] += ' ' + line.strip()
+        else:
+            current = None
+            keep.append(line)
+    rest = '\n'.join(keep).strip()
+    section = f'## Observations\n\n{rest}\n\n' if rest else ''
+    new_body = body[:m.start()] + section + body[m.end():]
+    return new_body, [tuple(o) for o in observations]
+
+
 def chunk_file(path, workspace, cfg):
     """Split a markdown file into chunks, preserving header context.
 
@@ -104,6 +137,7 @@ def chunk_file(path, workspace, cfg):
     # Frontmatter is already parsed into metadata columns; as chunk text it is
     # embedding noise. Everything below chunks the body only.
     body = text[fm_match.end():].lstrip('\n') if fm_match else text
+    body, observations = extract_observations(body)
 
     # Fall back to file mtime if no date found in frontmatter
     if not last_updated:
@@ -187,6 +221,15 @@ def chunk_file(path, workspace, cfg):
                 'confidence': confidence,
                 'decay_factor': decay_factor,
             })
+
+    # Typed observations (todo 546): one chunk each, so search can ask for "decisions about X".
+    for obs_type, obs_text in observations:
+        chunks.append(Document(page_content=obs_text, metadata={
+            'source': str(path), 'folder': folder, 'filename': path.name,
+            'headers': f'Observations > {obs_type}', 'wing': wing, 'room': room, 'project': project,
+            'superseded_by': superseded_by, 'last_updated': last_updated, 'confidence': confidence,
+            'decay_factor': compute_decay_factor(last_updated, obs_type), 'obs_type': obs_type,
+        }))
 
     if cfg.get('embed_prefix'):
         for chunk in chunks:

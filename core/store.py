@@ -101,6 +101,7 @@ class Store:
             ('confidence', 'REAL DEFAULT 1.0'),
             ('last_updated', 'TEXT'),
             ('decay_factor', 'REAL DEFAULT 1.0'),
+            ('obs_type', 'TEXT'),  # typed observation (todo 546): decision | fix | config-change | open-question
         ):
             try:
                 self._conn.execute(f'ALTER TABLE chunks ADD COLUMN {col} {default}')
@@ -110,6 +111,7 @@ class Store:
         self._conn.execute('CREATE INDEX IF NOT EXISTS idx_chunks_wing_room ON chunks(wing, room)')
         self._conn.execute('CREATE INDEX IF NOT EXISTS idx_chunks_project ON chunks(project)')
         self._conn.execute('CREATE INDEX IF NOT EXISTS idx_chunks_superseded ON chunks(superseded_by)')
+        self._conn.execute('CREATE INDEX IF NOT EXISTS idx_chunks_obs_type ON chunks(obs_type)')
         # FTS5 virtual table (content-sync with chunks)
         self._conn.execute('''
             CREATE VIRTUAL TABLE IF NOT EXISTS chunks_fts USING fts5(
@@ -209,14 +211,15 @@ class Store:
         for i, chunk in enumerate(chunks):
             meta = chunk.metadata
             cur.execute(
-                'INSERT INTO chunks (source, filename, folder, headers, content, wing, room, project, superseded_by, confidence, last_updated, decay_factor) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+                'INSERT INTO chunks (source, filename, folder, headers, content, wing, room, project, superseded_by, confidence, last_updated, decay_factor, obs_type) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
                 (source, meta.get('filename', ''), meta.get('folder', 'root'),
                  meta.get('headers', ''), chunk.page_content,
                  meta.get('wing'), meta.get('room'), meta.get('project'),
                  meta.get('superseded_by'),
                  meta.get('confidence', 1.0),
                  meta.get('last_updated'),
-                 meta.get('decay_factor', 1.0)),
+                 meta.get('decay_factor', 1.0),
+                 meta.get('obs_type')),
             )
             chunk_id = cur.lastrowid
             # Prepend filename so filename terms are searchable via BM25.
@@ -266,7 +269,7 @@ class Store:
     def search_bm25(self, query: str, k: int = 20, folder: str | None = None,
                     wing: str | None = None, room: str | None = None,
                     project: str | None = None, include_superseded: bool = False,
-                    scope: str | None = None) -> list[Document]:
+                    scope: str | None = None, obs_type: str | None = None) -> list[Document]:
         """BM25-ranked keyword search with optional folder/wing/room/project/scope filters."""
         fts_query = self._fts_query(query)
         where = ['chunks_fts MATCH ?']
@@ -283,6 +286,9 @@ class Store:
         if project:
             where.append('c.project = ?')
             params.append(project)
+        if obs_type:
+            where.append('c.obs_type = ?')
+            params.append(obs_type)
         if not include_superseded:
             where.append("(c.superseded_by IS NULL OR c.superseded_by = '')")
         scope_sql, scope_params = _scope_clause(scope, folder)
@@ -291,7 +297,7 @@ class Store:
             params.extend(scope_params)
         sql = f'''
             SELECT c.content, c.source, c.filename, c.folder, c.headers, c.wing, c.room, c.project,
-                   c.confidence, c.decay_factor, c.superseded_by, c.last_updated, c.id
+                   c.confidence, c.decay_factor, c.superseded_by, c.last_updated, c.id, c.obs_type
             FROM chunks_fts
             JOIN chunks c ON c.id = chunks_fts.rowid
             WHERE {' AND '.join(where)}
@@ -307,7 +313,8 @@ class Store:
                           'headers': r[4], 'wing': r[5], 'room': r[6], 'project': r[7],
                           'confidence': float(r[8]) if r[8] is not None else 1.0,
                           'decay_factor': float(r[9]) if r[9] is not None else 1.0,
-                          'superseded_by': r[10], 'last_updated': r[11], 'chunk_id': r[12]},
+                          'superseded_by': r[10], 'last_updated': r[11], 'chunk_id': r[12],
+                          'obs_type': r[13]},
             )
             for r in rows
         ]
@@ -315,7 +322,7 @@ class Store:
     def search_vector(self, query: str, k: int = 20, folder: str | None = None,
                       wing: str | None = None, room: str | None = None,
                       project: str | None = None, include_superseded: bool = False,
-                      scope: str | None = None) -> list[Document]:
+                      scope: str | None = None, obs_type: str | None = None) -> list[Document]:
         """Vector similarity search with optional folder/wing/room/project/scope filters.
 
         sqlite-vec's k param is pre-filter — applied before our metadata WHERE
@@ -344,6 +351,9 @@ class Store:
         if project:
             filters.append('c.project = ?')
             fparams.append(project)
+        if obs_type:
+            filters.append('c.obs_type = ?')
+            fparams.append(obs_type)
         if not include_superseded:
             filters.append("(c.superseded_by IS NULL OR c.superseded_by = '')")
         scope_sql, scope_params = _scope_clause(scope, folder)
@@ -353,7 +363,7 @@ class Store:
 
         sql = f'''
             SELECT c.content, c.source, c.filename, c.folder, c.headers, c.wing, c.room, c.project,
-                   c.confidence, c.decay_factor, c.superseded_by, c.last_updated, v.distance, c.id
+                   c.confidence, c.decay_factor, c.superseded_by, c.last_updated, v.distance, c.id, c.obs_type
             FROM chunks_vec v
             JOIN chunks c ON c.id = v.chunk_id
             WHERE {' AND '.join(['v.embedding MATCH ?', 'k = ?'] + filters)}
@@ -382,7 +392,7 @@ class Store:
                           'confidence': float(r[8]) if r[8] is not None else 1.0,
                           'decay_factor': float(r[9]) if r[9] is not None else 1.0,
                           'superseded_by': r[10], 'last_updated': r[11],
-                          'similarity': 1.0 - float(r[12]), 'chunk_id': r[13]},
+                          'similarity': 1.0 - float(r[12]), 'chunk_id': r[13], 'obs_type': r[14]},
             )
             for r in rows
         ]

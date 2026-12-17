@@ -43,12 +43,24 @@ def confidence_for_folder(folder: str) -> float:
 # Derived from: 0.6 = e^(-λ × 180) → λ = -ln(0.6) / 180
 DECAY_LAMBDA = -math.log(0.6) / 180  # ≈ 0.002837
 
+# Typed observations (todo 546) decay at their own rate: days until the factor reaches 0.6.
+# A fix log stays useful long after the session ("how did we fix X last time?"); an open question
+# is stale within weeks (answered or abandoned). Decisions and config changes use the default.
+OBS_TYPES = ('decision', 'fix', 'config-change', 'open-question')
+DECAY_DAYS_BY_TYPE: dict[str, int] = {'fix': 540, 'open-question': 60}
 
-def compute_decay_factor(last_updated: str | None) -> float:
+
+def decay_lambda(obs_type: str | None = None) -> float:
+    days = DECAY_DAYS_BY_TYPE.get(obs_type or '', 180)
+    return -math.log(0.6) / days
+
+
+def compute_decay_factor(last_updated: str | None, obs_type: str | None = None) -> float:
     """Compute retention decay factor from a YYYY-MM-DD date string.
 
     Returns 1.0 for unknown or future dates, decays exponentially with age.
-    At 30 days ≈ 0.92; at 180 days ≈ 0.60; at 365 days ≈ 0.36.
+    Untyped: at 30 days ≈ 0.92; at 180 days ≈ 0.60; at 365 days ≈ 0.36.
+    Typed observations use DECAY_DAYS_BY_TYPE.
     """
     if not last_updated:
         return 1.0
@@ -57,7 +69,7 @@ def compute_decay_factor(last_updated: str | None) -> float:
         days = (date.today() - updated).days
         if days <= 0:
             return 1.0
-        return round(math.exp(-DECAY_LAMBDA * days), 4)
+        return round(math.exp(-decay_lambda(obs_type) * days), 4)
     except (ValueError, TypeError):
         return 1.0
 
@@ -76,13 +88,17 @@ def recalculate_lifecycle(store: Store) -> dict:
         'SELECT DISTINCT source, folder, last_updated FROM chunks'
     ).fetchall()
 
+    # One UPDATE per source; typed observation chunks get their own decay rate (todo 546).
+    typed = sorted(DECAY_DAYS_BY_TYPE)
+    case = ' '.join('WHEN ? THEN ?' for _ in typed)
     updated = 0
     for source, folder, last_updated in rows:
         new_confidence = confidence_for_folder(folder or 'root')
         new_decay = compute_decay_factor(last_updated)
+        typed_params = [x for t in typed for x in (t, compute_decay_factor(last_updated, t))]
         store._conn.execute(
-            'UPDATE chunks SET confidence = ?, decay_factor = ? WHERE source = ?',
-            (new_confidence, new_decay, source),
+            f'UPDATE chunks SET confidence = ?, decay_factor = CASE obs_type {case} ELSE ? END WHERE source = ?',
+            (new_confidence, *typed_params, new_decay, source),
         )
         updated += 1
 
@@ -184,3 +200,51 @@ def supersession_sweep(store: Store, source: str) -> list[tuple[str, str]]:
         store._conn.commit()
 
     return superseded_pairs
+
+
+# ---------------------------------------------------------------------------
+# Decision supersession (todo 546): a newer decision replaces an older one
+# ---------------------------------------------------------------------------
+
+DECISION_SUPERSESSION_THRESHOLD = 0.92
+
+
+def decision_supersession_sweep(store: Store, source: str) -> list[tuple[int, str]]:
+    """Mark older decision observations superseded by near-identical newer ones, chunk by chunk.
+
+    Only decisions are compared, only with decisions, and only within the same project (a decision
+    with no project is skipped: too risky without a topic scope). The whole note is never marked,
+    just the decision chunk, so the rest of an old session note stays searchable.
+
+    Symmetric like supersession_sweep: when an old note is re-indexed (which rewrites its chunks
+    and clears chunk-level marks), sweeping it marks its decision superseded again by the newer one.
+    Returns [(superseded_chunk_id, superseding_filename)].
+    """
+    rows = store._conn.execute(
+        "SELECT id, content, project, last_updated FROM chunks "
+        "WHERE source = ? AND obs_type = 'decision' AND project IS NOT NULL AND project != ''",
+        (source,),
+    ).fetchall()
+    marked: list[tuple[int, str]] = []
+    for chunk_id, content, project, updated in rows:
+        mine = (updated or '')[:10] or '0000-01-01'
+        for doc in store.search_vector(content, k=10, project=project, obs_type='decision',
+                                       include_superseded=False):
+            other_source = doc.metadata.get('source', '')
+            if not other_source or other_source == source:
+                continue
+            if float(doc.metadata.get('similarity', 0.0)) < DECISION_SUPERSESSION_THRESHOLD:
+                continue
+            theirs = (doc.metadata.get('last_updated') or '')[:10] or '0000-01-01'
+            if mine >= theirs:
+                older_id, newer_name = doc.metadata.get('chunk_id'), Path(source).name
+            else:
+                older_id, newer_name = chunk_id, Path(other_source).name
+            store._conn.execute('UPDATE chunks SET superseded_by = ? WHERE id = ?', (newer_name, older_id))
+            marked.append((older_id, newer_name))
+            print(f'[lifecycle] decision chunk {older_id} superseded by {newer_name}', flush=True)
+            if older_id == chunk_id:
+                break  # this decision is the old one; nothing more to compare it against
+    if marked:
+        store._conn.commit()
+    return marked

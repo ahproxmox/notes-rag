@@ -143,8 +143,9 @@ def test_recalculate_lifecycle_uses_correct_confidence():
     recalculate_lifecycle(mock_store)
 
     assert len(captured_updates) == 1
-    confidence, _decay, _source = captured_updates[0]
-    assert confidence == CONFIDENCE_BY_FOLDER['context']
+    # (confidence, <type, decay> per typed rate ..., default decay, source)  (todo 546)
+    params = captured_updates[0]
+    assert params[0] == CONFIDENCE_BY_FOLDER['context'] and params[-1] == '/mnt/Claude/context/foo.md'
 
 
 def test_recalculate_lifecycle_null_last_updated_gives_decay_1():
@@ -168,8 +169,9 @@ def test_recalculate_lifecycle_null_last_updated_gives_decay_1():
 
     recalculate_lifecycle(mock_store)
 
-    _confidence, decay, _source = captured_updates[0]
-    assert decay == 1.0
+    params = captured_updates[0]
+    assert params[-2] == 1.0                      # default decay
+    assert all(d == 1.0 for d in params[2:-2:2])  # every typed decay
 
 
 # ---------------------------------------------------------------------------

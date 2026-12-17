@@ -227,7 +227,7 @@ def _default_scope() -> str:
 def _retrieve(query: str, k: int = 30, bm25_weight: float = 0.4, vector_weight: float = 0.6,
               folder: str | None = None, wing: str | None = None, room: str | None = None,
               project: str | None = None, include_superseded: bool = False,
-              scope: str | None = None) -> list[Document]:
+              scope: str | None = None, obs_type: str | None = None) -> list[Document]:
     """Hybrid retrieval: FTS5 keyword + sqlite-vec vector, merged via RRF.
 
     Retrieves k candidates from each source, then merges with weighted
@@ -239,10 +239,10 @@ def _retrieve(query: str, k: int = 30, bm25_weight: float = 0.4, vector_weight: 
 
     bm25_docs = store.search_bm25(query, k=k, folder=folder, wing=wing, room=room,
                                   project=project, include_superseded=include_superseded,
-                                  scope=scope)
+                                  scope=scope, obs_type=obs_type)
     vector_docs = store.search_vector(query, k=k, folder=folder, wing=wing, room=room,
                                       project=project, include_superseded=include_superseded,
-                                      scope=scope)
+                                      scope=scope, obs_type=obs_type)
 
     # Reciprocal rank fusion — merge by content identity
     scores: dict[str, float] = {}
@@ -269,7 +269,7 @@ def _retrieve(query: str, k: int = 30, bm25_weight: float = 0.4, vector_weight: 
         confidence = float(doc.metadata.get('confidence') or 1.0)
         last_updated = doc.metadata.get('last_updated')
         if last_updated:
-            decay = compute_decay_factor(last_updated)
+            decay = compute_decay_factor(last_updated, doc.metadata.get('obs_type'))
         else:
             decay = float(doc.metadata.get('decay_factor') or 1.0)
         lifecycle = round(confidence * decay, 4)
@@ -298,6 +298,7 @@ def _docs_to_chunks(docs: list[Document]) -> list[dict]:
             'source': d.metadata.get('filename', 'unknown'),
             'score': round(d.metadata.get('rrf_score', 0.0), 6),
             'lifecycle_score': round(d.metadata.get('lifecycle_score', 1.0), 4),
+            'type': d.metadata.get('obs_type'),
         }
         for d in docs
     ]
@@ -364,15 +365,21 @@ def search_filtered(query: str, exclude_sources: list[str], folder: str | None =
                     wing: str | None = None, room: str | None = None,
                     project: str | None = None,
                     include_superseded: bool = False,
-                    scope: str | None = None) -> tuple[str, list[str], list[dict]]:
-    """Retrieve docs, filter out excluded source files, rerank, then synthesise."""
-    lookup = _try_todo_lookup(query)
+                    scope: str | None = None,
+                    obs_type: str | None = None) -> tuple[str, list[str], list[dict]]:
+    """Retrieve docs, filter out excluded source files, rerank, then synthesise.
+
+    obs_type (todo 546) keeps only typed observations of that type: decision | fix |
+    config-change | open-question.
+    """
+    lookup = _try_todo_lookup(query) if not obs_type else None
     if lookup:
         answer, sources = lookup
         return answer, sources, []
 
     docs = _retrieve(query, k=20, folder=folder, wing=wing, room=room, project=project,
-                     include_superseded=include_superseded, scope=scope or _default_scope())
+                     include_superseded=include_superseded, scope=scope or _default_scope(),
+                     obs_type=obs_type)
     docs = [d for d in docs if d.metadata.get('filename', '') not in exclude_sources]
     if not docs:
         return 'No relevant context found in the workspace.', [], []
@@ -391,7 +398,7 @@ def search_filtered(query: str, exclude_sources: list[str], folder: str | None =
 def retrieve(query: str, k: int = 8, folder: str | None = None, wing: str | None = None,
              room: str | None = None, project: str | None = None,
              include_superseded: bool = False, scope: str = 'notes',
-             rerank: bool = True, mode: str = 'chunks') -> list[dict]:
+             rerank: bool = True, mode: str = 'chunks', obs_type: str | None = None) -> list[dict]:
     """Hybrid BM25 + vector + RRF (+ rerank) retrieval with no LLM call.
 
     mode='compact' returns the same hits in the same order as an index (id, title, path,
@@ -409,7 +416,7 @@ def retrieve(query: str, k: int = 8, folder: str | None = None, wing: str | None
 
     docs = _retrieve(query, k=max(20, k * 2), bm25_weight=bm25_weight, vector_weight=vector_weight,
                      folder=folder, wing=wing, room=room, project=project,
-                     include_superseded=include_superseded, scope=scope)
+                     include_superseded=include_superseded, scope=scope, obs_type=obs_type)
     reranker = _get_reranker() if rerank else None
     docs = reranker.rerank(query, docs, top_k=k) if reranker else docs[:k]
     if mode == 'compact':
@@ -422,6 +429,7 @@ def retrieve(query: str, k: int = 8, folder: str | None = None, wing: str | None
             'path': d.metadata.get('source', ''),
             'headers': d.metadata.get('headers', ''),
             'folder': d.metadata.get('folder', ''),
+            'type': d.metadata.get('obs_type'),
             'score': round(d.metadata.get('rrf_score', 0.0), 6),
             'lifecycle_score': round(d.metadata.get('lifecycle_score', 1.0), 4),
         }
@@ -520,6 +528,7 @@ async def search_stream(
     include_superseded: bool = False,
     scope: str | None = None,
     index: dict | None = None,
+    obs_type: str | None = None,
 ) -> AsyncGenerator[str, None]:
     """Streaming RAG search with intent routing — yields SSE-formatted events.
 
@@ -530,8 +539,8 @@ async def search_stream(
             obj = {**obj, 'index': index}
         return f"data: {json.dumps(obj)}\n\n"
 
-    # Todo short-circuit
-    lookup = _try_todo_lookup(query)
+    # Todo short-circuit (not when asking for typed observations: that is a filtered search)
+    lookup = _try_todo_lookup(query) if not obs_type else None
     if lookup:
         answer, sources = lookup
         yield sse({'type': 'retrieved', 'chunks': [], 'sources': sources})
@@ -539,8 +548,8 @@ async def search_stream(
         yield sse({'type': 'done'})
         return
 
-    # Intent routing for streaming
-    if bm25_weight == 0.4 and vector_weight == 0.6:
+    # Intent routing for streaming. The 'recent' route ignores filters, so a typed search skips it.
+    if bm25_weight == 0.4 and vector_weight == 0.6 and not obs_type:
         intent = _classify_intent(query)
         print(f'[search/stream] intent={intent} query={query!r}', flush=True)
         if intent == 'recent':
@@ -556,7 +565,8 @@ async def search_stream(
 
     docs = _retrieve(query, k=30, bm25_weight=bm25_weight, vector_weight=vector_weight,
                      folder=folder, wing=wing, room=room, project=project,
-                     include_superseded=include_superseded, scope=scope or _default_scope())
+                     include_superseded=include_superseded, scope=scope or _default_scope(),
+                     obs_type=obs_type)
     if not docs:
         yield sse({'type': 'retrieved', 'chunks': [], 'sources': []})
         yield sse({'type': 'token', 'content': 'No relevant context found in the workspace.'})

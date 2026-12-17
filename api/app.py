@@ -94,6 +94,7 @@ class SearchRequest(BaseModel):
     project: str | None = None
     include_superseded: bool = False
     scope: Literal['notes', 'news', 'all'] | None = None
+    type: Literal['decision', 'fix', 'config-change', 'open-question'] | None = None  # todo 546
 
 
 class RetrieveRequest(BaseModel):
@@ -110,6 +111,7 @@ class RetrieveRequest(BaseModel):
     include_superseded: bool = False
     scope: Literal['notes', 'news', 'all'] = 'notes'
     rerank: bool = True
+    type: Literal['decision', 'fix', 'config-change', 'open-question'] | None = None  # todo 546
 
     @model_validator(mode='after')
     def _query_or_ids(self):
@@ -726,16 +728,19 @@ def _with_index(body: dict, index: dict | None) -> dict:
 
 @api.post('/search')
 def search_endpoint(req: SearchRequest, index: dict | None = Depends(ensure_fresh)):
+    if req.type and req.bm25_weight is not None and req.vector_weight is not None:
+        # search_with_weights has no filters at all; fail loud rather than return unfiltered hits.
+        raise HTTPException(status_code=400, detail='type cannot be combined with bm25_weight/vector_weight')
     if req.bm25_weight is not None and req.vector_weight is not None:
         answer, sources, chunks = search_with_weights(req.query, req.bm25_weight, req.vector_weight,
                                                       include_superseded=req.include_superseded,
                                                       scope=req.scope)
-    elif req.exclude_sources:
+    elif req.exclude_sources or req.type:
         answer, sources, chunks = search_filtered(req.query, req.exclude_sources,
                                                   folder=req.folder, wing=req.wing, room=req.room,
                                                   project=req.project,
                                                   include_superseded=req.include_superseded,
-                                                  scope=req.scope)
+                                                  scope=req.scope, obs_type=req.type)
     else:
         answer, sources, chunks = search(req.query, folder=req.folder, wing=req.wing, room=req.room,
                                          project=req.project,
@@ -748,7 +753,7 @@ async def search_stream_endpoint(req: SearchRequest, index: dict | None = Depend
     return StreamingResponse(
         search_stream(req.query, folder=req.folder, wing=req.wing, room=req.room,
                       project=req.project, include_superseded=req.include_superseded,
-                      scope=req.scope, index=index),
+                      scope=req.scope, index=index, obs_type=req.type),
         media_type='text/event-stream',
         headers={'Cache-Control': 'no-cache', 'X-Accel-Buffering': 'no'},
     )
@@ -762,7 +767,7 @@ def retrieve_endpoint(req: RetrieveRequest, index: dict | None = Depends(ensure_
         return {'chunks': chunks, 'missing': missing}
     chunks = retrieve(req.query, k=req.k, mode=req.mode, folder=req.folder, wing=req.wing, room=req.room,
                       project=req.project, include_superseded=req.include_superseded,
-                      scope=req.scope, rerank=req.rerank)
+                      scope=req.scope, rerank=req.rerank, obs_type=req.type)
     return _with_index({'chunks': chunks}, index)
 
 @api.post('/similar')
