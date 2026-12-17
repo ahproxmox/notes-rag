@@ -410,7 +410,7 @@ watch_extra:
 watcher: true                 # false: no background process, see below
 ```
 
-With `watcher: false` nothing runs in the background. Each search first compares file times and sizes with the index and re-embeds what changed, so results stay current at the cost of a slower search right after edits. One search re-indexes at most `reindex_max_files` files (default 20) and starts no new ones after `reindex_max_seconds` (default 5). The response then carries `index: {indexed, removed, behind, failed}`; a non-zero `behind` means more changed files are waiting for the next search, and `unavailable_roots` lists watched folders that are missing or empty (their notes stay in the index). The watcher also fills in missing frontmatter and marks near-duplicate notes as superseded; without it those two don't happen.
+With `watcher: false` nothing runs in the background. Each search first compares file times and sizes with the index and re-embeds what changed, so results stay current at the cost of a slower search right after edits. One search re-indexes at most `reindex_max_files` files (default 20) and starts no new ones after `reindex_max_seconds` (default 5). The response then carries `index: {indexed, removed, behind, failed}`; a non-zero `behind` means more changed files are waiting for the next search, and `unavailable_roots` lists watched folders that are missing, empty or not fully readable (their notes stay in the index). The watcher also fills in missing frontmatter and marks near-duplicate notes as superseded; without it those two don't happen.
 
 ```bash
 # Start (builds index on first run, then watches for changes)

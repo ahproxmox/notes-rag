@@ -177,6 +177,54 @@ def test_failing_file_is_reported_once_and_retried_after_a_change(env, monkeypat
     assert fresh.ensure_fresh() == {'indexed': 1, 'removed': 0, 'behind': 0, 'failed': 0}
 
 
+def test_passing_error_heals_without_an_edit(env, monkeypatch):
+    env.write('context/a.md', 'x')
+    real = env.embed.embed_documents
+    monkeypatch.setattr(env.embed, 'embed_documents', lambda t: (_ for _ in ()).throw(RuntimeError('down')))
+    assert fresh.ensure_fresh()['failed'] == 2
+    monkeypatch.setattr(env.embed, 'embed_documents', real)
+    assert fresh.ensure_fresh()['indexed'] == 0  # not hammered on every search
+    monkeypatch.setattr(fresh, 'RETRY_FAILED_AFTER', 0)
+    assert fresh.ensure_fresh() == {'indexed': 2, 'removed': 0, 'behind': 0, 'failed': 0}
+
+
+def test_unreadable_folder_removes_nothing(env, monkeypatch):
+    env.write('root.md', 'r')
+    path = env.write('context/a.md', 'x')
+    fresh.ensure_fresh()
+    real = os.scandir
+
+    def scandir(p):
+        if str(p).endswith('context'):
+            raise PermissionError(13, 'denied', str(p))
+        return real(p)
+    monkeypatch.setattr(os, 'scandir', scandir)
+    result = fresh.ensure_fresh()
+    assert result['removed'] == 0 and result['unavailable_roots'] == [str(env.ws)]
+    assert path in env.store.list_sources()
+
+
+def test_unreadable_file_does_not_break_search(env, monkeypatch):
+    path = env.write('context/a.md', 'zebra')
+    fresh.ensure_fresh()
+    real = os.stat
+
+    def stat(p, *a, **k):
+        if str(p) == path:
+            raise PermissionError(13, 'denied', path)
+        return real(p, *a, **k)
+    monkeypatch.setattr(os, 'stat', stat)
+    assert 'zebra' in contents(retrieve('zebra'))
+
+
+def test_indexed_file_the_scan_skips_is_kept(env):
+    env.write('context/a.md', 'x')
+    hidden = env.write('context/.hidden.md', 'x')  # a full index build includes these
+    indexer.index_file(hidden, env.cfg, env.embed, env.store)
+    assert fresh.ensure_fresh()['removed'] == 0
+    assert hidden in env.store.list_sources()
+
+
 def test_database_from_before_this_feature_is_caught_up(env):
     env.write('context/a.md', 'x')
     fresh.ensure_fresh()
