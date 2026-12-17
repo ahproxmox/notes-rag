@@ -18,6 +18,13 @@ for i in $(seq 1 15); do
   sleep 2
 done
 
+# Todo 549: the code default is read-only. CT 111 needs writes (todos, notes, ingest), so a deploy
+# that comes up read-only (writes_enabled missing from the config it loads) must fail, not go quiet.
+if ! curl -sf http://localhost:8080/health | grep -q '"writes_enabled":true'; then
+  echo "ERROR: rag came up read-only. Set writes_enabled: true in the config it loads (indexer.yaml or RAG_CONFIG_PATH) or RAG_WRITES_ENABLED=1" >&2
+  exit 1
+fi
+
 # Todo 579: a deploy of code that does not know RAG_AUTH_ENFORCE_GROUPS stays healthy while every
 # group answers without a token. If groups are listed, each must refuse a call with no token.
 ENFORCED=$(systemctl show rag -p Environment --value | tr ' ' '\n' | sed -n 's/^RAG_AUTH_ENFORCE_GROUPS=//p')
