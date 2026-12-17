@@ -229,6 +229,7 @@ All endpoints served by FastAPI on port `8080`.
 | `GET` | `/log/recent` | Recent activity log |
 | `POST` | `/search` | Hybrid search, sync response |
 | `POST` | `/search/stream` | Hybrid search, SSE streaming |
+| `POST` | `/retrieve` | Hybrid retrieval, no LLM: full chunks, a compact index, or expansion of chosen hits |
 | `POST` | `/similar` | Vector similarity only, no LLM |
 
 ### Notes
@@ -364,6 +365,22 @@ data: {"type": "done"}
 ```
 
 The `retrieved` event fires immediately after retrieval/rerank — before the LLM starts — so UIs can show sources while the answer streams.
+
+### POST /retrieve
+
+Retrieval with no LLM call. `mode: "chunks"` (default) returns the full text of every hit. To spend less context, search in two steps:
+
+```json
+{"query": "How is the backup job scheduled?", "mode": "compact"}
+```
+
+returns the same hits in the same order as `{id, title, path, snippet, score}`. Then fetch only the ones worth reading:
+
+```json
+{"ids": [4812, 977], "detail": "chunk"}
+```
+
+`detail: "note"` returns the whole notes instead (one item per note). Up to 20 ids per call. Re-indexing a file changes its chunk ids, so ids are only good for the current task: any that no longer exist are listed in `missing`, and the fix is to search again.
 
 ---
 

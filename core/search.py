@@ -391,8 +391,11 @@ def search_filtered(query: str, exclude_sources: list[str], folder: str | None =
 def retrieve(query: str, k: int = 8, folder: str | None = None, wing: str | None = None,
              room: str | None = None, project: str | None = None,
              include_superseded: bool = False, scope: str = 'notes',
-             rerank: bool = True) -> list[dict]:
+             rerank: bool = True, mode: str = 'chunks') -> list[dict]:
     """Hybrid BM25 + vector + RRF (+ rerank) retrieval with no LLM call.
+
+    mode='compact' returns the same hits in the same order as an index (id, title, path,
+    one-line snippet, score) without their text; pass the ids you want to expand().
 
     Same intent-based weighting as search(); the 'recent' intent is not special-cased
     here because it would need LLM synthesis. Returns chunks with path and headers.
@@ -409,8 +412,11 @@ def retrieve(query: str, k: int = 8, folder: str | None = None, wing: str | None
                      include_superseded=include_superseded, scope=scope)
     reranker = _get_reranker() if rerank else None
     docs = reranker.rerank(query, docs, top_k=k) if reranker else docs[:k]
+    if mode == 'compact':
+        return [_compact_hit(query, d) for d in docs]
     return [
         {
+            'id': d.metadata.get('chunk_id'),
             'content': d.page_content,
             'source': d.metadata.get('filename', 'unknown'),
             'path': d.metadata.get('source', ''),
@@ -421,6 +427,76 @@ def retrieve(query: str, k: int = 8, folder: str | None = None, wing: str | None
         }
         for d in docs
     ]
+
+
+SNIPPET_CHARS = 160
+
+
+def _snippet(query: str, text: str, limit: int = SNIPPET_CHARS) -> str:
+    """The line of `text` that shares most words with the query (first one on a tie), cut to `limit`."""
+    lines = [' '.join(line.split()) for line in text.splitlines()]
+    # Headings are already in the title; rules and code fences say nothing.
+    lines = [l for l in lines if re.search(r'\w', l) and not re.match(r'#{1,6} ', l) and not l.startswith('```')]
+    if not lines:
+        return ' '.join(text.split())[:limit]
+    terms = set(re.findall(r'\w+', query.lower()))
+    best = max(lines, key=lambda l: len(terms & set(re.findall(r'\w+', l.lower()))))
+    return best if len(best) <= limit else best[:limit - 1].rstrip() + '…'
+
+
+def _compact_hit(query: str, doc: Document) -> dict:
+    m = doc.metadata
+    return {
+        'id': m.get('chunk_id'),
+        'title': m.get('headers') or m.get('filename', 'unknown'),
+        'path': m.get('source', ''),
+        'snippet': _snippet(query, doc.page_content),
+        'score': round(m.get('rrf_score', 0.0), 6),
+    }
+
+
+def _in_watched_root(path: str) -> bool:
+    from core.indexer import watched_roots
+    real = os.path.realpath(path)
+    with open(CONFIG_PATH) as f:
+        roots = watched_roots(yaml.safe_load(f))
+    return any(real.startswith(os.path.join(os.path.realpath(root), '')) for root, _ in roots)
+
+
+def _note_body(source: str) -> str:
+    """Full text of a source: the file when it is on disk, else its stored chunks (news, paperless).
+
+    POST /ingest lets its caller pick any source name, so only markdown under a watched root is read.
+    """
+    if os.path.isabs(source) and source.endswith('.md') and os.path.isfile(source) and _in_watched_root(source):
+        with open(source, encoding='utf-8', errors='replace') as f:
+            return f.read()
+    return get_store().source_text(source)
+
+
+def expand(ids: list[int], detail: str = 'chunk') -> tuple[list[dict], list[int]]:
+    """Full text for ids from retrieve(): the chunks, or the whole notes they came from.
+
+    Returns (items, missing). Re-indexing a file gives its chunks new ids, so an id from an
+    older search can be gone; it is reported in `missing` and the caller should search again.
+    With detail='note', ids from the same note give one item listing all of them.
+    """
+    rows = get_store().get_chunks(ids)
+    found = {r['id'] for r in rows}
+    missing = [i for i in dict.fromkeys(ids) if i not in found]
+    if detail == 'chunk':
+        return [
+            {'id': r['id'], 'content': r['content'], 'source': r['filename'], 'path': r['source'],
+             'headers': r['headers'], 'folder': r['folder']}
+            for r in rows
+        ], missing
+    notes: dict[str, dict] = {}
+    for r in rows:
+        if r['source'] not in notes:
+            notes[r['source']] = {'ids': [], 'content': _note_body(r['source']), 'source': r['filename'],
+                                  'path': r['source'], 'folder': r['folder']}
+        notes[r['source']]['ids'].append(r['id'])
+    return list(notes.values()), missing
 
 
 def get_stats() -> dict:
