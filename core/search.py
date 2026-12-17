@@ -528,6 +528,7 @@ async def search_stream(
     include_superseded: bool = False,
     scope: str | None = None,
     index: dict | None = None,
+    obs_type: str | None = None,
 ) -> AsyncGenerator[str, None]:
     """Streaming RAG search with intent routing — yields SSE-formatted events.
 
@@ -538,8 +539,8 @@ async def search_stream(
             obj = {**obj, 'index': index}
         return f"data: {json.dumps(obj)}\n\n"
 
-    # Todo short-circuit
-    lookup = _try_todo_lookup(query)
+    # Todo short-circuit (not when asking for typed observations: that is a filtered search)
+    lookup = _try_todo_lookup(query) if not obs_type else None
     if lookup:
         answer, sources = lookup
         yield sse({'type': 'retrieved', 'chunks': [], 'sources': sources})
@@ -547,8 +548,8 @@ async def search_stream(
         yield sse({'type': 'done'})
         return
 
-    # Intent routing for streaming
-    if bm25_weight == 0.4 and vector_weight == 0.6:
+    # Intent routing for streaming. The 'recent' route ignores filters, so a typed search skips it.
+    if bm25_weight == 0.4 and vector_weight == 0.6 and not obs_type:
         intent = _classify_intent(query)
         print(f'[search/stream] intent={intent} query={query!r}', flush=True)
         if intent == 'recent':
@@ -564,7 +565,8 @@ async def search_stream(
 
     docs = _retrieve(query, k=30, bm25_weight=bm25_weight, vector_weight=vector_weight,
                      folder=folder, wing=wing, room=room, project=project,
-                     include_superseded=include_superseded, scope=scope or _default_scope())
+                     include_superseded=include_superseded, scope=scope or _default_scope(),
+                     obs_type=obs_type)
     if not docs:
         yield sse({'type': 'retrieved', 'chunks': [], 'sources': []})
         yield sse({'type': 'token', 'content': 'No relevant context found in the workspace.'})

@@ -202,3 +202,55 @@ def test_decisions_without_a_project_are_skipped(env):
     env.add('2026-10-01-01-db.md', ago(70), project='""')
     new = env.add('2026-12-17-01-db.md', ago(1), project='""')
     assert lifecycle.decision_supersession_sweep(env.store, str(new)) == []
+
+
+# ── review follow-ups ─────────────────────────────────────────────────────────
+
+def test_reembed_keeps_a_decision_mark_on_its_chunk_only(env, tmp_path):
+    import importlib.util
+    from pathlib import Path
+    spec = importlib.util.spec_from_file_location(
+        'reembed_script', Path(__file__).resolve().parent.parent / 'scripts' / 'reembed.py')
+    reembed_script = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(reembed_script)
+
+    env.add('2026-10-01-01-db.md', ago(70), decision='Use Postgres 15 for the notes database.')
+    env.add('2026-12-17-01-db.md', ago(1), decision='Use Postgres 16 for the notes database.')
+    old = lifecycle.decision_supersession_sweep(env.store, str(env.store.list_sources()[-1]))
+    assert len(old) == 1
+    old_db = env.store._conn.execute('PRAGMA database_list').fetchone()[2]
+    ws = Path(env.store.list_sources()[0]).parent.parent
+    cfg = {'workspace': str(ws), 'exclude': [], 'chunk_size': 500, 'chunk_overlap': 100, 'embedding_model': 'fake'}
+    new_path = str(tmp_path / 'new.db')
+    counts = reembed_script.reembed(old_db, new_path, cfg, TopicEmbed(), log=lambda *_: None)
+    assert counts['failed'] == 0
+    new = Store(new_path)
+    marked = new._conn.execute("SELECT filename, obs_type, superseded_by FROM chunks "
+                               "WHERE superseded_by IS NOT NULL AND superseded_by != ''").fetchall()
+    assert marked == [('2026-10-01-01-db.md', 'decision', '2026-12-17-01-db.md')]
+
+
+def test_search_rejects_type_with_custom_weights(env):
+    from fastapi.testclient import TestClient
+    from api import app
+    r = TestClient(app).post('/api/search', json={'query': 'q', 'type': 'fix',
+                                                  'bm25_weight': 0.5, 'vector_weight': 0.5})
+    assert r.status_code == 400 and 'type cannot be combined' in r.json()['detail']
+
+
+def test_stream_filters_by_type(env, monkeypatch):
+    import asyncio
+    import json as _json
+    env.add('2026-12-17-01-db.md', ago(1))
+
+    class NoLLM:
+        async def astream(self, _):
+            return
+            yield
+    monkeypatch.setattr(search_mod, '_get_llm', lambda: NoLLM())
+
+    async def collect():
+        return [e async for e in search_mod.search_stream('caddy restart', obs_type='fix')]
+    events = [_json.loads(e[len('data: '):]) for e in asyncio.run(collect())]
+    retrieved = next(e for e in events if e['type'] == 'retrieved')
+    assert retrieved['chunks'] and {c['type'] for c in retrieved['chunks']} == {'fix'}

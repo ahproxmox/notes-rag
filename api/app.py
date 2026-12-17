@@ -704,6 +704,9 @@ def _with_index(body: dict, index: dict | None) -> dict:
 
 @api.post('/search')
 def search_endpoint(req: SearchRequest, index: dict | None = Depends(ensure_fresh)):
+    if req.type and req.bm25_weight is not None and req.vector_weight is not None:
+        # search_with_weights has no filters at all; fail loud rather than return unfiltered hits.
+        raise HTTPException(status_code=400, detail='type cannot be combined with bm25_weight/vector_weight')
     if req.bm25_weight is not None and req.vector_weight is not None:
         answer, sources, chunks = search_with_weights(req.query, req.bm25_weight, req.vector_weight,
                                                       include_superseded=req.include_superseded,
@@ -726,7 +729,7 @@ async def search_stream_endpoint(req: SearchRequest, index: dict | None = Depend
     return StreamingResponse(
         search_stream(req.query, folder=req.folder, wing=req.wing, room=req.room,
                       project=req.project, include_superseded=req.include_superseded,
-                      scope=req.scope, index=index),
+                      scope=req.scope, index=index, obs_type=req.type),
         media_type='text/event-stream',
         headers={'Cache-Control': 'no-cache', 'X-Accel-Buffering': 'no'},
     )

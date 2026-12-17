@@ -62,13 +62,17 @@ def reembed(old_db, new_db, cfg, embeddings, log=print, resume=False):
     counts = {'rechunked': 0, 'carried': 0, 'dropped': 0, 'failed': 0, 'skipped': 0}
     done = set(new.list_sources()) if resume else set()
 
+    # Older databases predate the obs_type column (todo 546).
+    old_cols = {r[1] for r in old.execute('PRAGMA table_info(chunks)')}
+    columns = COLUMNS + (('obs_type',) if 'obs_type' in old_cols else ())
+
     sources = [r[0] for r in old.execute('SELECT DISTINCT source FROM chunks ORDER BY source')]
     for i, source in enumerate(sources):
         if source in done:
             counts['skipped'] += 1
             continue
         rows = old.execute(
-            f'SELECT {", ".join(COLUMNS)} FROM chunks WHERE source = ? ORDER BY id', (source,)
+            f'SELECT {", ".join(columns)} FROM chunks WHERE source = ? ORDER BY id', (source,)
         ).fetchall()
         root = _root_for(source, roots)
         try:
@@ -78,16 +82,25 @@ def reembed(old_db, new_db, cfg, embeddings, log=print, resume=False):
                     continue
                 file_cfg = {**cfg, 'workspace': root}
                 chunks = chunk_file(Path(source), Path(root), file_cfg)
-                superseded = next((r[COLUMNS.index('superseded_by')] for r in rows
-                                   if r[COLUMNS.index('superseded_by')]), None)
+                old_rows = [dict(zip(columns, r)) for r in rows]
+                # A note-level mark is on every chunk; carry it only then. Chunk-level marks
+                # (superseded decisions, todo 546) are carried to the chunk with the same
+                # type and text, so one superseded decision never hides the whole note.
+                marks = {r['superseded_by'] for r in old_rows}
+                note_mark = marks.pop() if len(marks) == 1 else None
+                chunk_marks = {(r.get('obs_type'), r['content']): r['superseded_by']
+                               for r in old_rows if r['superseded_by'] and r.get('obs_type')}
                 for c in chunks:
-                    if superseded and not c.metadata.get('superseded_by'):
-                        c.metadata['superseded_by'] = superseded
+                    if c.metadata.get('superseded_by'):
+                        continue
+                    mark = note_mark or chunk_marks.get((c.metadata.get('obs_type'), c.page_content))
+                    if mark:
+                        c.metadata['superseded_by'] = mark
                 counts['rechunked'] += 1
             else:
                 chunks = []
                 for r in rows:
-                    meta = dict(zip(COLUMNS, r))
+                    meta = dict(zip(columns, r))
                     content = meta.pop('content')
                     if cfg.get('embed_prefix'):
                         meta['embed_text'] = build_embed_text(
