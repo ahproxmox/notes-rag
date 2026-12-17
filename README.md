@@ -109,6 +109,16 @@ Review, interview, and tag unreviewed Obsidian notes from the same PWA. Access v
 
 Re-review any note by setting `reviewed: unreviewed` again. `review_count` is tracked so the LLM asks different questions on subsequent passes.
 
+**Still true?** (todo 551): the queue also lists notes the lifecycle scores mark as stale, either past the
+retention window (decay ≤ 0.6, about 180 days) or low confidence and over about 60 days old. Session logs,
+todos, reports and news are never listed, and neither are superseded or archived notes. Each one can be:
+
+- **confirmed**: `last_verified: <today>` and `verified_count` go into frontmatter. The indexer treats
+  `last_verified` like an edit date, so decay restarts.
+- **superseded** by a newer note, using the same commit as link scan.
+- **archived**: `archived: <today>`. The file stays on disk and is hidden from default search, like a
+  superseded note. Delete the field to restore it.
+
 | Component | Location |
 |-----------|----------|
 | Frontmatter parse/write | `features/review.py` |
@@ -116,6 +126,7 @@ Re-review any note by setting `reviewed: unreviewed` again. `review_count` is tr
 | Note grouping (union-find) | `features/review.py` |
 | Interview LLM | `features/review.py` |
 | Tag inference | `features/review.py` |
+| Stale-note resurfacing | `features/resurface.py` |
 | API routes | `api/app.py` — `/review/*` |
 | UI | `ui/review.html` |
 
@@ -274,7 +285,9 @@ All endpoints served by FastAPI on port `8080`.
 | Method | Path | Description |
 |--------|------|-------------|
 | `GET` | `/review` | Review UI |
-| `GET` | `/review/queue` | Scan unreviewed notes, return grouped triage list |
+| `GET` | `/review/queue` | Scan unreviewed notes, return grouped triage list, plus `resurfaced` stale notes |
+| `GET` | `/review/resurface?limit=10` | Stale notes for a "still true?" check, stalest first |
+| `POST` | `/review/resurface` | `{source, outcome: confirm\|supersede\|archive, superseded_by?}` |
 | `POST` | `/review/start` | Start session, stream first question |
 | `POST` | `/review/{id}/reply` | Submit answer, stream next question |
 | `POST` | `/review/{id}/complete` | Infer tags, write frontmatter, return results |

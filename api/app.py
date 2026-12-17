@@ -1550,8 +1550,9 @@ class ReviewReplyRequest(BaseModel):
 @api.get('/review/queue')
 def review_queue():
     notes = scan_unreviewed(_review_notes_dir)
+    resurfaced = _resurfaced_for_queue()
     if not notes:
-        return {'notes': [], 'groups': []}
+        return {'notes': [], 'groups': [], **resurfaced}
     similarity = {}
     if len(notes) > 1:
         for i, a in enumerate(notes):
@@ -1567,7 +1568,17 @@ def review_queue():
                 except Exception:
                     similarity[(a['filename'], b['filename'])] = 0.0
     groups = group_notes(notes, similarity, threshold=0.4)
-    return {'notes': notes, 'groups': groups}
+    return {'notes': notes, 'groups': groups, **resurfaced}
+
+
+def _resurfaced_for_queue(limit: int = 5) -> dict:
+    """Stale notes for the queue (todo 551). A failure is reported in the response, not hidden."""
+    try:
+        from core.search import get_store
+        return {'resurfaced': _resurface.select_candidates(get_store(), limit=limit)}
+    except Exception as e:
+        print(f'[resurface] candidate selection failed: {e}', flush=True)
+        return {'resurfaced': [], 'resurfaced_error': str(e)}
 
 @api.post('/review/start')
 async def review_start(req: ReviewStartRequest):
@@ -1706,6 +1717,62 @@ async def review_complete(session_id: str):
                         'tags': tags, 'review_num': review_num})
     _session_mgr.remove(session_id)
     return {'results': results}
+
+# ── API: stale-note resurfacing (todo 551, features/resurface.py) ─────────────
+
+from features import resurface as _resurface
+
+
+class ResurfaceOutcomeRequest(BaseModel):
+    source: str
+    outcome: Literal['confirm', 'supersede', 'archive']
+    superseded_by: str | None = None  # filename or indexed source path of the newer note
+
+
+def _resolve_indexed(store, ref: str) -> Path:
+    """An indexed source path, or a filename that names exactly one indexed source."""
+    if _resurface.is_indexed_source(store, ref):
+        return Path(ref)
+    rows = store._conn.execute('SELECT DISTINCT source FROM chunks WHERE filename = ?',
+                               (os.path.basename(ref),)).fetchall()
+    if not rows:
+        raise HTTPException(status_code=404, detail=f'Not an indexed note: {ref}')
+    if len(rows) > 1:
+        raise HTTPException(status_code=409, detail=f'{ref} matches {len(rows)} notes; pass the full source path')
+    return Path(rows[0][0])
+
+
+@api.get('/review/resurface')
+def review_resurface(limit: int = Query(10, ge=1, le=100)):
+    from core.search import get_store
+    return {'candidates': _resurface.select_candidates(get_store(), limit=limit)}
+
+
+@api.post('/review/resurface')
+def review_resurface_outcome(req: ResurfaceOutcomeRequest):
+    from core.search import get_store
+    store = get_store()
+    if not _resurface.is_indexed_source(store, req.source):
+        raise HTTPException(status_code=404, detail=f'Not an indexed note: {req.source}')
+    path = Path(req.source)
+    if not path.is_file():
+        raise HTTPException(status_code=404, detail=f'Note is indexed but missing on disk: {req.source}')
+    newer = None
+    if req.outcome == 'supersede':
+        if not req.superseded_by:
+            raise HTTPException(status_code=400, detail='supersede needs superseded_by (the newer note)')
+        newer = _resolve_indexed(store, req.superseded_by)
+    try:
+        changed = _resurface.apply_outcome(path, req.outcome, newer=newer)
+    except links.ConflictError as e:
+        raise HTTPException(status_code=409, detail=str(e))
+    except _resurface.ResurfaceError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    threading.Thread(target=_reindex_paths, args=(changed,), daemon=True).start()
+    fm, _ = links.load_note(path)
+    return {'source': req.source, 'outcome': req.outcome, 'changed': [str(p) for p in changed],
+            'frontmatter': {k: (v.isoformat() if hasattr(v, 'isoformat') else v) for k, v in fm.items()}}
+
 
 @api.post('/review/{note_id:path}/skip')
 def review_skip(note_id: str):
