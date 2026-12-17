@@ -11,6 +11,9 @@ from .store import Store, NEWS_FOLDERS
 from .wings import classify_document
 from .health import health
 
+# superseded_by value for archived notes; not a filename (todo 551).
+ARCHIVED_MARKER = '(archived)'
+
 CONFIG_PATH = os.environ.get('RAG_CONFIG_PATH', os.path.join(os.path.dirname(os.path.dirname(__file__)), 'indexer.yaml'))
 
 def load_config():
@@ -88,6 +91,15 @@ def chunk_file(path, workspace, cfg):
                 if re.match(r'^\d{4}-\d{2}-\d{2}', candidate):
                     last_updated = candidate[:10]
                     break
+        # A "still true?" confirmation (todo 551) counts as fresh as an edit, so decay restarts.
+        vm = re.search(r'^last_verified:\s*["\']?(\d{4}-\d{2}-\d{2})', fm_match.group(1), re.MULTILINE)
+        if vm and (not last_updated or vm.group(1) > last_updated):
+            last_updated = vm.group(1)
+        # Archived from the resurfacing queue (todo 551): kept on disk, hidden from default search
+        # through the same filter as superseded notes.
+        am = re.search(r'^archived:\s*["\']?(\d{4}-\d{2}-\d{2}|true)', fm_match.group(1), re.MULTILINE)
+        if am and not superseded_by:
+            superseded_by = ARCHIVED_MARKER
 
     # Frontmatter is already parsed into metadata columns; as chunk text it is
     # embedding noise. Everything below chunks the body only.

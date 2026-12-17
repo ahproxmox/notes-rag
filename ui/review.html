@@ -185,6 +185,7 @@
     <div class="triage-scroll" id="triage-scroll">
       <div class="loading" id="loading"><div class="spinner"></div>Scanning for unreviewed notes…</div>
       <div id="triage-list"></div>
+      <div id="resurface-list"></div>
       <div class="empty" id="empty" style="display:none">
         <h2>All caught up</h2>
         <p>No unreviewed notes found.</p>
@@ -278,7 +279,8 @@ function renderTriage() {
   const notes = queueData.notes || [];
   const groups = queueData.groups || [];
   queueBadge.textContent = notes.length ? `${notes.length} note${notes.length !== 1 ? 's' : ''}` : '';
-  if (!notes.length) { emptyEl.style.display = ''; return; }
+  renderResurfaced();
+  if (!notes.length) { emptyEl.style.display = (queueData.resurfaced || []).length ? 'none' : ''; return; }
 
   let html = '';
   for (const g of groups) {
@@ -305,6 +307,54 @@ function renderTriage() {
     html += '</div>';
   }
   triageList.innerHTML = html;
+}
+
+// Todo 551: stale notes resurfaced for a "still true?" check.
+function renderResurfaced() {
+  const el = document.getElementById('resurface-list');
+  const items = queueData.resurfaced || [];
+  let html = '';
+  if (queueData.resurfaced_error) {
+    html += `<div class="group-card"><div class="note-row" style="color:var(--red)">Couldn't load stale notes: ${esc(queueData.resurfaced_error)}</div></div>`;
+  }
+  if (items.length) {
+    html += `<div class="group-card"><div class="group-header"><span class="group-badge">${items.length} stale</span><span>Still true?</span></div>`;
+    for (const c of items) {
+      const src = esc(c.source).replace(/"/g, '&quot;');
+      html += `<div class="note-row" data-source="${src}">
+        <div class="note-title">${esc(c.filename.replace('.md',''))}<span class="re-badge">${esc(c.reason)}</span></div>
+        <div class="note-meta"><span>${esc(c.folder || '')}</span><span>updated ${esc(c.last_updated || '?')}</span><span>score ${c.score}</span></div>
+        <div class="note-actions">
+          <button class="btn primary" onclick="resurfaceOutcome(this,'confirm')">Still true</button>
+          <button class="btn" onclick="resurfaceOutcome(this,'supersede')">Replaced by…</button>
+          <button class="btn" onclick="resurfaceOutcome(this,'archive')">Archive</button>
+        </div>
+      </div>`;
+    }
+    html += '</div>';
+  }
+  el.innerHTML = html;
+}
+
+async function resurfaceOutcome(btn, outcome) {
+  const row = btn.closest('.note-row');
+  const body = {source: row.dataset.source, outcome};
+  if (outcome === 'supersede') {
+    const newer = prompt('Filename of the newer note that replaces this one:');
+    if (!newer) return;
+    body.superseded_by = newer.trim();
+  }
+  row.querySelectorAll('button').forEach(b => b.disabled = true);
+  try {
+    const res = await fetch('/api/review/resurface', {method: 'POST',
+      headers: {'Content-Type': 'application/json'}, body: JSON.stringify(body)});
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.detail || res.status);
+    row.innerHTML = `<div class="note-meta">${esc(outcome === 'confirm' ? 'Confirmed' : outcome === 'archive' ? 'Archived' : 'Marked as replaced')}</div>`;
+  } catch (e) {
+    row.querySelectorAll('button').forEach(b => b.disabled = false);
+    alert(`Failed: ${e.message}`);
+  }
 }
 
 async function startReview(noteIds) {
