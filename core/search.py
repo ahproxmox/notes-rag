@@ -455,9 +455,20 @@ def _compact_hit(query: str, doc: Document) -> dict:
     }
 
 
+def _in_watched_root(path: str) -> bool:
+    from core.indexer import watched_roots
+    real = os.path.realpath(path)
+    with open(CONFIG_PATH) as f:
+        roots = watched_roots(yaml.safe_load(f))
+    return any(real.startswith(os.path.join(os.path.realpath(root), '')) for root, _ in roots)
+
+
 def _note_body(source: str) -> str:
-    """Full text of a source: the file when it is on disk, else its stored chunks (news, paperless)."""
-    if os.path.isabs(source) and os.path.isfile(source):
+    """Full text of a source: the file when it is on disk, else its stored chunks (news, paperless).
+
+    POST /ingest lets its caller pick any source name, so only markdown under a watched root is read.
+    """
+    if os.path.isabs(source) and source.endswith('.md') and os.path.isfile(source) and _in_watched_root(source):
         with open(source, encoding='utf-8', errors='replace') as f:
             return f.read()
     return get_store().source_text(source)

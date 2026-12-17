@@ -31,12 +31,15 @@ def store(tmp_path, monkeypatch):
     s = Store(str(tmp_path / 'rag.db'), embed_fn=FlatEmbed())
     monkeypatch.setattr(search_mod, 'get_store', lambda: s)
     monkeypatch.setattr(search_mod, '_get_reranker', lambda: None)
+    (tmp_path / 'ws').mkdir()
+    (tmp_path / 'indexer.yaml').write_text(f'workspace: {tmp_path}/ws\n')
+    monkeypatch.setattr(search_mod, 'CONFIG_PATH', str(tmp_path / 'indexer.yaml'))
     return s
 
 
 @pytest.fixture
 def note(tmp_path, store):
-    path = tmp_path / 'backup.md'
+    path = tmp_path / 'ws' / 'backup.md'
     path.write_text('---\ntitle: Backups\n---\n# Backup\nintro\n## Schedule\nThe zebra job runs nightly.\n')
     store.upsert_file(str(path), [
         _doc('# Backup\nintro zebra', filename='backup.md', headers='Backup'),
@@ -99,6 +102,17 @@ def test_expand_note_without_a_file_uses_stored_chunks(store):
     ids = [r[0] for r in store._conn.execute('SELECT id FROM chunks')]
     items, _ = search_mod.expand(ids[:1], detail='note')
     assert items[0]['content'] == 'part one\n\npart two'
+
+
+@pytest.mark.parametrize('name', ['secret.md', 'ws/../secret.md', 'ws/link.md', 'ws/secret.env'])
+def test_expand_note_never_reads_outside_the_notes(store, tmp_path, name):
+    # An ingest caller chooses the source name, so it can point at any file.
+    (tmp_path / 'secret.md').write_text('TOP SECRET')
+    (tmp_path / 'ws' / 'secret.env').write_text('TOP SECRET')
+    (tmp_path / 'ws' / 'link.md').symlink_to(tmp_path / 'secret.md')
+    store.upsert_file(f'{tmp_path}/{name}', [_doc('ingested text')])
+    ids = [r[0] for r in store._conn.execute('SELECT id FROM chunks')]
+    assert search_mod.expand(ids, detail='note')[0][0]['content'] == 'ingested text'
 
 
 def test_reindexed_ids_are_reported_missing(store, note):
