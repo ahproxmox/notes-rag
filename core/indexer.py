@@ -7,12 +7,9 @@ from langchain_community.document_loaders import TextLoader
 from langchain_text_splitters import RecursiveCharacterTextSplitter, MarkdownHeaderTextSplitter
 from langchain_core.documents import Document
 from .embeddings import ONNXEmbeddings, build_embed_text, EMBED_PREFIX_VERSION
-from .store import Store, NEWS_FOLDERS
+from .store import ARCHIVED_MARKER, Store, NEWS_FOLDERS  # noqa: F401 - ARCHIVED_MARKER re-exported
 from .wings import classify_document
 from .health import health
-
-# superseded_by value for archived notes; not a filename (todo 551).
-ARCHIVED_MARKER = '(archived)'
 
 CONFIG_PATH = os.environ.get('RAG_CONFIG_PATH', os.path.join(os.path.dirname(os.path.dirname(__file__)), 'indexer.yaml'))
 

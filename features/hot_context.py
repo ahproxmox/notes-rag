@@ -33,6 +33,7 @@ from pathlib import Path
 
 import yaml
 
+from core.store import ARCHIVED_MARKER
 from features.lifecycle import confidence_for_folder
 
 DEFAULT_MAX_CHARS = 6000
@@ -166,7 +167,8 @@ def supersession_items(db_path: str, today: date) -> list[Item]:
     conn = sqlite3.connect(f'file:{db_path}?mode=ro', uri=True)
     try:
         rows = conn.execute("SELECT DISTINCT source, superseded_by, folder FROM chunks "
-                            "WHERE superseded_by IS NOT NULL AND superseded_by NOT IN ('', '(archived)')").fetchall()
+                            "WHERE superseded_by IS NOT NULL AND superseded_by NOT IN ('', ?)",
+                            (ARCHIVED_MARKER,)).fetchall()
     finally:
         conn.close()
     out = []

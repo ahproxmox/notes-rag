@@ -1,6 +1,8 @@
 [Unit]
 Description=Notes RAG — hybrid search + file watcher
 After=network.target
+# In [Unit]: systemd ignores it under [Service] (todo 652).
+StartLimitIntervalSec=120
 
 [Service]
 Type=simple
@@ -8,7 +10,6 @@ WorkingDirectory=/opt/rag
 ExecStart=/opt/rag/venv/bin/python /opt/rag/main.py
 Restart=on-failure
 RestartSec=10
-StartLimitIntervalSec=120
 Environment=PYTHONUNBUFFERED=1
 Environment=VAULT_ADDR=http://192.168.88.65:8200
 StandardOutput=journal

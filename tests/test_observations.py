@@ -66,12 +66,17 @@ def env(tmp_path, monkeypatch):
     monkeypatch.setattr(search_mod, '_store', store)
     monkeypatch.setattr(search_mod, '_reranker', None)
 
-    def add(name, day, decision='Use Postgres 16 for the notes database.', project='notes-rag'):
+    def write(name, day, decision='Use Postgres 16 for the notes database.', project='notes-rag'):
         p = ws / 'sessions' / name
         p.write_text(SESSION.format(day=day, decision=decision, project=project), encoding='utf-8')
+        return p
+
+    def add(name, day, decision='Use Postgres 16 for the notes database.', project='notes-rag'):
+        p = write(name, day, decision, project)
         index_file(str(p), cfg, emb, store)
         return p
-    return type('Env', (), {'store': store, 'add': staticmethod(add)})
+    return type('Env', (), {'store': store, 'cfg': cfg,
+                            'add': staticmethod(add), 'write': staticmethod(write)})
 
 
 def rows(store, source):
@@ -202,6 +207,37 @@ def test_decisions_without_a_project_are_skipped(env):
     env.add('2026-10-01-01-db.md', ago(70), project='""')
     new = env.add('2026-12-17-01-db.md', ago(1), project='""')
     assert lifecycle.decision_supersession_sweep(env.store, str(new)) == []
+
+
+def test_same_day_decisions_break_the_tie_by_filename(env):
+    # Todo 652: two decisions from the same day used to go to whichever note was swept last.
+    later = env.add('2026-12-17-09-db.md', ago(1), decision='Use Postgres 16 for the notes database.')
+    earlier = env.add('2026-12-17-01-db.md', ago(1), decision='Use Postgres 15 for the notes database.')
+    for swept in (earlier, later):  # same outcome whichever note is swept
+        lifecycle.decision_supersession_sweep(env.store, str(swept))
+        assert [s for t, _, _, s, _ in rows(env.store, earlier) if t == 'decision'] == ['2026-12-17-09-db.md']
+        assert all(not s for t, _, _, s, _ in rows(env.store, later) if t == 'decision')
+
+
+def test_search_time_reindex_runs_the_decision_sweep(env):
+    # Todo 652: notes indexed by the freshness check skipped the sweep.
+    from core import freshness
+    old = env.add('2026-10-01-01-db.md', ago(70), decision='Use Postgres 15 for the notes database.')
+    env.write('2026-12-17-01-db.md', ago(1), decision='Use Postgres 16 for the notes database.')
+    assert freshness.sync(env.store, {**env.cfg, 'watcher': False})['indexed'] == 1
+    assert [s for t, _, _, s, _ in rows(env.store, old) if t == 'decision'] == ['2026-12-17-01-db.md']
+
+
+def test_api_reindex_runs_the_decision_sweep(env, monkeypatch):
+    # Todo 652: link confirm and resurface outcomes reindex through _reindex_paths.
+    import importlib
+    app_mod = importlib.import_module('api.app')
+    from core import indexer
+    monkeypatch.setattr(indexer, 'load_config', lambda: env.cfg)
+    old = env.add('2026-10-01-01-db.md', ago(70), decision='Use Postgres 15 for the notes database.')
+    new = env.write('2026-12-17-01-db.md', ago(1), decision='Use Postgres 16 for the notes database.')
+    app_mod._reindex_paths([str(new)])
+    assert [s for t, _, _, s, _ in rows(env.store, old) if t == 'decision'] == ['2026-12-17-01-db.md']
 
 
 # ── review follow-ups ─────────────────────────────────────────────────────────

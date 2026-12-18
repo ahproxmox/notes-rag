@@ -10,10 +10,16 @@ from tests.test_auth import FakeJWKS, ISS, bearer, token
 
 
 @pytest.fixture
-def client_for(monkeypatch):
+def client_for(monkeypatch, tmp_path):
     """TestClient with the app's authenticator in the given mode and enforced groups."""
     from api import app  # api/__init__ re-exports the FastAPI instance as `app`
     app_mod = sys.modules['api.app']
+    # /api/todos/next-id is the probe route: keep it off the real todos mount and the indexer on
+    # CT 122, so these tests pass on any machine (todo 652; they got a 502 on claude-vm).
+    (tmp_path / 'todos').mkdir()
+    (tmp_path / 'todos' / '007-probe.md').write_text('')
+    monkeypatch.setattr(app_mod, '_todos_dir', tmp_path / 'todos')
+    monkeypatch.setattr(app_mod, '_max_todo_id_from_indexer', lambda timeout: 0)
 
     def make(mode, groups=''):
         a = auth_mod.Authenticator(mode=mode, issuer=ISS, jwks=FakeJWKS(), enforce_groups=groups)

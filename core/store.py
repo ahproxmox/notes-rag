@@ -20,6 +20,10 @@ from langchain_core.documents import Document
 
 import sqlite_vec
 
+# superseded_by value for archived notes; not a filename (todo 551). Lives here so light
+# importers (features/hot_context.py) can share it without loading the indexer (todo 652).
+ARCHIVED_MARKER = '(archived)'
+
 
 # Folders produced by POST /ingest from the trading-enrich pipeline.
 NEWS_FOLDERS = ('news', 'filings')

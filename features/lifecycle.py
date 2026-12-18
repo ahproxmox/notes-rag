@@ -209,6 +209,16 @@ def supersession_sweep(store: Store, source: str) -> list[tuple[str, str]]:
 DECISION_SUPERSESSION_THRESHOLD = 0.92
 
 
+def sweep_decisions_quietly(store: Store, source: str) -> None:
+    """Decision sweep for reindex paths outside the watcher (todo 652). Logs and records failures."""
+    try:
+        decision_supersession_sweep(store, str(source))
+    except Exception as e:  # noqa: BLE001 - the note is indexed; a failed sweep must not undo that
+        from core.health import health
+        print(f'[lifecycle] decision sweep failed for {source}: {e}', flush=True)
+        health.record_failure(str(source), f'decision_supersession_sweep: {e}')
+
+
 def decision_supersession_sweep(store: Store, source: str) -> list[tuple[int, str]]:
     """Mark older decision observations superseded by near-identical newer ones, chunk by chunk.
 
@@ -227,7 +237,8 @@ def decision_supersession_sweep(store: Store, source: str) -> list[tuple[int, st
     ).fetchall()
     marked: list[tuple[int, str]] = []
     for chunk_id, content, project, updated in rows:
-        mine = (updated or '')[:10] or '0000-01-01'
+        # Same-day ties go to the later filename: notes start with date and hour (todo 652).
+        mine = ((updated or '')[:10] or '0000-01-01', Path(source).name, source)
         for doc in store.search_vector(content, k=10, project=project, obs_type='decision',
                                        include_superseded=False):
             other_source = doc.metadata.get('source', '')
@@ -235,8 +246,9 @@ def decision_supersession_sweep(store: Store, source: str) -> list[tuple[int, st
                 continue
             if float(doc.metadata.get('similarity', 0.0)) < DECISION_SUPERSESSION_THRESHOLD:
                 continue
-            theirs = (doc.metadata.get('last_updated') or '')[:10] or '0000-01-01'
-            if mine >= theirs:
+            theirs = ((doc.metadata.get('last_updated') or '')[:10] or '0000-01-01',
+                      Path(other_source).name, other_source)
+            if mine > theirs:
                 older_id, newer_name = doc.metadata.get('chunk_id'), Path(source).name
             else:
                 older_id, newer_name = chunk_id, Path(other_source).name
