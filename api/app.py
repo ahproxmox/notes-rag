@@ -780,10 +780,14 @@ def similar_endpoint(req: SimilarRequest, index: dict | None = Depends(ensure_fr
 def _reindex_paths(paths):
     """Fire-and-forget reindex of a small list of files. Failures are logged only."""
     try:
-        from core.indexer import index_file
+        from core.indexer import index_file, load_config
+        from core.search import get_store
+        from features.lifecycle import sweep_decisions_quietly
+        store, cfg = get_store(), load_config()
         for p in paths:
             try:
-                index_file(p)
+                index_file(p, cfg, store.embed_fn, store)
+                sweep_decisions_quietly(store, p)  # todo 652: not only the watcher
             except Exception as e:
                 print(f'[links] reindex {p} failed: {e}', flush=True)
     except Exception as e:

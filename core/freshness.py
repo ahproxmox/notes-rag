@@ -80,6 +80,7 @@ def sync(store, cfg, max_files: int | None = None, max_seconds: float | None = N
     nothing is removed from the index for it.
     """
     from core.indexer import file_hash, index_file, watched_roots
+    from features.lifecycle import sweep_decisions_quietly
     deadline = None if max_seconds is None else time.monotonic() + max_seconds
     with _lock:
         files, unavailable = _scan(cfg)
@@ -115,6 +116,7 @@ def sync(store, cfg, max_files: int | None = None, max_seconds: float | None = N
                     store.set_file_state(path, mtime, size, known[path][2])  # touched, same content
                     continue
                 index_file(path, {**cfg, 'workspace': root}, store.embed_fn, store)
+                sweep_decisions_quietly(store, path)
                 _failed.pop(path, None)
                 indexed += 1
             except Exception as e:  # noqa: BLE001 - one bad note must not break search; it is reported
