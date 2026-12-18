@@ -5,7 +5,12 @@ on:
     branches: [main]
 
 jobs:
+  ci:
+    # Same checks as PRs; deploy only runs if they pass (todo 648).
+    uses: ./.github/workflows/ci.yml
+
   deploy:
+    needs: ci
     runs-on: self-hosted
     steps:
       # The runner's key is pinned on CT 111 to /usr/local/sbin/notes-rag-receive

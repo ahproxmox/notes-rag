@@ -3,6 +3,8 @@ name: CI
 on:
   pull_request:
     branches: [main]
+  # deploy.yml calls this so a failing test on main stops the deploy (todo 648).
+  workflow_call:
 
 jobs:
   syntax-check:
